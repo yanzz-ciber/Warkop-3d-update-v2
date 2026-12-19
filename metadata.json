@@ -1,0 +1,6 @@
+{
+  "name": "Warkop 3D",
+  "description": "Simulasi bisnis Warkop 3D Indonesia open-world lengkap dengan cuaca dinamis, pesan antar ojol, kasbon, kebersihan meja, renovasi rumah tingkat, kendaraan, cabang fisik, dan kontrol karyawan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
