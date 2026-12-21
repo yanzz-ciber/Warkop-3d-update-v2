@@ -7,7 +7,7 @@ import { BRANCH_DEFINITIONS, BOSS_SKILL_DEFINITIONS, SIDE_WARUNG_DEF } from './e
 import { MAX_SHOP_LEVEL } from './mission.js';
 import { PLAYER_SKINS } from './player.js';
 import { RAW_INGREDIENTS } from './products.js';
-import { UPGRADE_DEFINITIONS, CUSTOMIZATION_OPTIONS } from './upgrade.js';
+import { UPGRADE_DEFINITIONS, CUSTOMIZATION_OPTIONS, BIKE_COLOR_OPTIONS, UNIFORM_COLOR_OPTIONS } from './upgrade.js';
 
 export class UIManager {
   constructor(game) {
@@ -140,6 +140,12 @@ export class UIManager {
       } else if (btn.dataset.pcAction === 'open_market_tab') {
         this.closePCModal();
         this.openModal('market');
+      } else if (btn.dataset.pcAction === 'pick_bike_color') {
+        this.game.setBikeColor(Number(btn.dataset.hex));
+        this.renderPCModal();
+      } else if (btn.dataset.pcAction === 'pick_uniform_color') {
+        this.game.setUniformColor(Number(btn.dataset.hex));
+        this.renderPCModal();
       }
     });
 
@@ -169,16 +175,27 @@ export class UIManager {
       this.showToast(mode === 'first_person' ? '👁️ Kamera First-Person' : '🎥 Kamera Third-Person');
     });
 
-    this.els.btnSprint.addEventListener('click', () => {
+    this.els.btnSprint.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       this.game.playTap();
       this.game.player.isRunning = !this.game.player.isRunning;
       this.els.btnSprint.classList.toggle('active', this.game.player.isRunning);
     });
 
-    document.getElementById('btn-jump').addEventListener('click', () => {
-      this.game.playTap();
-      this.game.player.jump();
-    });
+    const jumpBtn = document.getElementById('btn-jump');
+    if (jumpBtn) {
+      const triggerJump = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.game.playTap();
+        this.game.player.jump();
+      };
+      jumpBtn.addEventListener('pointerdown', triggerJump);
+      jumpBtn.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'Enter') triggerJump(e);
+      });
+    }
 
     document.getElementById('btn-next-day').addEventListener('click', () => {
       this.game.playTap();
@@ -298,6 +315,17 @@ export class UIManager {
     );
     const kasbonList = economy.kasbonList || [];
     const totalKasbon = economy.getTotalKasbonOutstanding?.() || 0;
+    const favMenu = customerManager.getFavoriteMenuItem?.();
+    const promo = customerManager.getActivePromoLabel?.();
+    const calEvent = world.getCalendarEvent?.();
+    const schedRush = customerManager.getScheduledRushLabel?.();
+    const reviews = customerManager.reviews || [];
+    const avgStars =
+      reviews.length > 0
+        ? (reviews.reduce((s, r) => s + (r.stars || 5), 0) / reviews.length).toFixed(1)
+        : this.game.mission.reputation.toFixed(1);
+    const curBikeColor = this.game.upgradeManager?.customization?.bikeColor ?? 0x0ea5e9;
+    const curUniformColor = this.game.upgradeManager?.customization?.uniformColor ?? 0;
 
     this.els.pcModalBody.innerHTML = `
       <div class="pc-hero-box ${isGrosir ? 'grosir' : ''}">
@@ -323,7 +351,19 @@ export class UIManager {
         </button>
       </div>
 
-      <div class="pc-panel">
+      <div class="pc-panel" style="margin-top:8px;">
+        <div class="pc-panel-title">
+          <span>🏆 Menu Favorit & Event Hari Ini</span>
+          <span class="tag good">${calEvent?.label || schedRush || 'Hari Reguler'}</span>
+        </div>
+        <div class="pc-stock-chips">
+          <span class="tag good">📋 Papan Promo: ${promo?.title || 'PAKET NONGKRONG'}</span>
+          <span class="tag">${favMenu ? `⭐ Terlaris: ${favMenu.icon} ${favMenu.name} (${favMenu.qty}x)` : '⭐ Terlaris: Belum tercatat'}</span>
+          <span class="tag">🧽 Piring di Wastafel: ${world.dirtySinkCount || 0}</span>
+        </div>
+      </div>
+
+      <div class="pc-panel" style="margin-top:8px;">
         <div class="pc-panel-title">
           <span>📦 Rincian Kekurangan Bahan (${plan.items.length} item)</span>
           <button type="button" class="btn secondary" style="flex:0 0 auto;min-height:28px;padding:3px 8px;font-size:10.5px;" data-pc-action="open_market_tab">Buka Menu Bahan</button>
@@ -339,6 +379,29 @@ export class UIManager {
                   .join('')
               : `<span class="tag good">Semua ${inventory.getAllIngredients().length} bahan sudah terisi penuh!</span>`
           }
+        </div>
+      </div>
+
+      <div class="pc-two-col">
+        <div class="pc-panel">
+          <div class="pc-panel-title"><span>🛵 Warna Skutik Kamu</span></div>
+          <div class="pc-swatch-row">
+            ${BIKE_COLOR_OPTIONS.map(
+              (c) => `<button type="button" class="pc-swatch-btn ${curBikeColor === c.hex ? 'active' : ''}" data-pc-action="pick_bike_color" data-hex="${c.hex}">
+                <span class="pc-swatch-dot" style="background:${c.css};"></span>${c.name}
+              </button>`
+            ).join('')}
+          </div>
+        </div>
+        <div class="pc-panel">
+          <div class="pc-panel-title"><span>👕 Warna Seragam Karyawan</span></div>
+          <div class="pc-swatch-row">
+            ${UNIFORM_COLOR_OPTIONS.map(
+              (c) => `<button type="button" class="pc-swatch-btn ${curUniformColor === c.hex ? 'active' : ''}" data-pc-action="pick_uniform_color" data-hex="${c.hex}">
+                <span class="pc-swatch-dot" style="background:${c.css};"></span>${c.name}
+              </button>`
+            ).join('')}
+          </div>
         </div>
       </div>
 
@@ -380,6 +443,29 @@ export class UIManager {
               : `<div class="card-desc">Belum ada kasbon berjalan. Setujui permintaan kasbon di kasir untuk bonus +15% keesokan harinya!</div>`
           }
         </div>
+      </div>
+
+      <div class="pc-panel" style="margin-top:8px;">
+        <div class="pc-panel-title">
+          <span>⭐ Ulasan & Rating Pembeli Terbaru (${reviews.length})</span>
+          <span class="tag good">★ ${avgStars}</span>
+        </div>
+        ${
+          reviews.length > 0
+            ? reviews
+                .slice(0, 6)
+                .map(
+                  (r) => `<div class="pc-review-item">
+                    <div class="pc-review-head">
+                      <span>${r.name} • ${r.item}</span>
+                      <span>${'⭐'.repeat(Math.max(1, Math.min(5, r.stars || 5)))} ${r.time || ''}</span>
+                    </div>
+                    <div style="color:#e2e8f0;">"${r.text}"</div>
+                  </div>`
+                )
+                .join('')
+            : `<div class="card-desc">Belum ada ulasan pembeli hari ini. Layani pembeli lebih cepat untuk dapat bintang 5!</div>`
+        }
       </div>
     `;
   }
@@ -592,11 +678,13 @@ export class UIManager {
     const weatherIcon =
       world.weather === 'hujan'
         ? '🌧️'
-        : world.weather === 'panas'
-          ? '🔥'
-          : world.timeOfDay >= 18.2
-            ? '🌙'
-            : '☀️';
+        : world.weather === 'berangin'
+          ? '🍃'
+          : world.weather === 'panas'
+            ? '🔥'
+            : world.timeOfDay >= 18.2
+              ? '🌙'
+              : '☀️';
     this._setCachedText('weather', this.els.weatherIcon, weatherIcon);
     this._setCachedText('time', this.els.time, `H${world.day} • ${world.getTimeLabel()} ${world.getTimePhase()}`);
     this._setCachedText('shopDot', this.els.shopDot, world.isShopOpen ? '🟢' : '🔴');
@@ -631,10 +719,19 @@ export class UIManager {
       }
     }
 
-    const rushOn = !!customerManager.rushEventActive;
-    if (this._hudCache.rush !== rushOn) {
-      this._hudCache.rush = rushOn;
-      this.els.rushBadge.classList.toggle('hidden', !rushOn);
+    const schedRush = customerManager.getScheduledRushLabel?.() || '';
+    const calEvent = world.getCalendarEvent?.();
+    const rushLabel = customerManager.rushEventActive
+      ? '🔥 RAMAI'
+      : schedRush
+        ? `⏰ ${schedRush.replace('Jam ', '').toUpperCase()}`
+        : calEvent?.id && calEvent.id !== 'normal'
+          ? calEvent.label.toUpperCase()
+          : '';
+    if (this._hudCache.rushLabel !== rushLabel) {
+      this._hudCache.rushLabel = rushLabel;
+      this.els.rushBadge.textContent = rushLabel || '🔥 RAMAI';
+      this.els.rushBadge.classList.toggle('hidden', !rushLabel);
     }
 
     const badgeCount =
@@ -647,6 +744,16 @@ export class UIManager {
       this.els.menuBadge.classList.toggle('hidden', badgeCount <= 0);
     }
 
+    const lowStockCount = inventory.getAllIngredients().filter((i) => i.stock <= 3).length;
+    const lowStaminaCount = this.game.employeeManager?.getLowStaminaCount?.() || 0;
+    const dirtySinkCount = world.dirtySinkCount || 0;
+    const alerts = [];
+    if (lowStockCount > 0) alerts.push(`⚠️ ${lowStockCount} bahan tipis`);
+    if (lowStaminaCount > 0) alerts.push(`😮‍💨 ${lowStaminaCount} staf lelah`);
+    if (dirtySinkCount >= 4) alerts.push(`🧽 ${dirtySinkCount} piring kotor`);
+    const alertBanner =
+      alerts.length > 0 ? `<div class="hud-warn-chip">${alerts.join(' • ')}</div>` : '';
+
     const qCount = customerManager.getCashierQueueCount ? customerManager.getCashierQueueCount() : 0;
     const activeOrders = customerManager.orders.slice(0, 3);
     const queueBanner =
@@ -654,7 +761,8 @@ export class UIManager {
         ? `<div class="order-chip ready"><strong>💳 Antrean Kasir: ${qCount} orang</strong><br/><span>Urut di Meja Kasir dalam</span></div>`
         : '';
     const orderHtml =
-      activeOrders.length === 0 && !queueBanner
+      alertBanner +
+      (activeOrders.length === 0 && !queueBanner
         ? `<div class="order-empty">Menunggu pembeli...</div>`
         : queueBanner +
           activeOrders
@@ -666,7 +774,7 @@ export class UIManager {
                 <span>${itemStr}</span>
               </div>`;
             })
-            .join('');
+            .join(''));
     if (orderHtml !== this._lastOrderHtml) {
       this._lastOrderHtml = orderHtml;
       this.els.orderList.innerHTML = orderHtml;

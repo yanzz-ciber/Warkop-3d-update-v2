@@ -180,8 +180,8 @@ export function createRealisticHumanoid(opts = {}) {
     geo('human_face_patch', () => new THREE.SphereGeometry(0.197, 14, 12, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.22, Math.PI * 0.56)),
     faceMat
   );
-  // Orientasi sphere UV agar wajah menghadap +Z
-  facePanel.rotation.y = -Math.PI / 2;
+  // Orientasi sphere UV: phi=0.5*PI sudah menghadap +Z (sejajar hidung & mata)
+  facePanel.rotation.y = 0;
   facePanel.scale.set(0.96, 1.04, 0.99);
   headGroup.add(facePanel);
 
@@ -384,19 +384,29 @@ export function createRealisticHumanoid(opts = {}) {
     blade.position.set(0, -0.35, 0.34);
     rightArmObj.elbow.add(blade);
   } else if (prop === 'broom') {
+    const broomGroup = new THREE.Group();
+    broomGroup.position.set(0, -0.27, 0.04);
+    broomGroup.rotation.x = 0.34;
     const pole = new THREE.Mesh(
-      geo('prop_broom_pole', () => new THREE.CylinderGeometry(0.018, 0.018, 1.15, 6)),
+      geo('prop_broom_pole', () => new THREE.CylinderGeometry(0.017, 0.017, 1.12, 8)),
       stdMat(0x92400e, 0.7)
     );
-    pole.position.set(0, -0.18, 0.24);
-    pole.rotation.x = 0.28;
-    rightArmObj.elbow.add(pole);
-    const bristles = new THREE.Mesh(
-      geo('prop_broom_head', () => new THREE.ConeGeometry(0.14, 0.24, 10)),
-      stdMat(0xd97706, 0.9)
+    pole.position.set(0, -0.32, 0);
+    broomGroup.add(pole);
+    const ferrule = new THREE.Mesh(
+      geo('prop_broom_collar', () => new THREE.CylinderGeometry(0.032, 0.048, 0.08, 8)),
+      stdMat(0x334155, 0.55)
     );
-    bristles.position.set(0, -0.78, 0.4);
-    rightArmObj.elbow.add(bristles);
+    ferrule.position.set(0, -0.84, 0);
+    broomGroup.add(ferrule);
+    const bristles = new THREE.Mesh(
+      geo('prop_broom_head', () => new THREE.ConeGeometry(0.145, 0.24, 10)),
+      stdMat(0xd97706, 0.92)
+    );
+    bristles.scale.set(1.35, 1.0, 0.55);
+    bristles.position.set(0, -0.96, 0);
+    broomGroup.add(bristles);
+    rightArmObj.elbow.add(broomGroup);
   } else if (prop === 'phone') {
     const phone = new THREE.Mesh(
       geo('prop_phone', () => new THREE.BoxGeometry(0.08, 0.14, 0.016)),
@@ -542,10 +552,13 @@ export function createRealisticMotor(opts = {}) {
     riderJacket = 0x1e293b,
     helmetColor = 0xf8fafc,
     isOjol = false,
+    isPlayerBike = false,
   } = opts;
 
   const group = new THREE.Group();
-  const bodyMat = stdMat(bodyColor, 0.28, 0.32);
+  const bodyMat = isPlayerBike
+    ? new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.28, metalness: 0.32 })
+    : stdMat(bodyColor, 0.28, 0.32);
   const darkMat = stdMat(accentColor, 0.65, 0.15);
   const chromeMat = stdMat(0xe2e8f0, 0.2, 0.88);
   const headlightMat = new THREE.MeshStandardMaterial({
@@ -740,7 +753,7 @@ export function createRealisticMotor(opts = {}) {
     group.add(rider.group);
   }
 
-  return { group, wheels, headlightMat, rider };
+  return { group, wheels, headlightMat, rider, bodyMat, darkMat };
 }
 
 // === MODEL MOBIL REALISTIS (MENGHADAP +X) ===
@@ -1128,3 +1141,189 @@ export function createServedMealMesh(drinkColor = 0xd97706) {
   g.add(straw);
   return g;
 }
+
+// === KUCING KAMPUNG LUCU WARKOP (RINGAN & ARTIKULASI EKOR/KEPALA) ===
+export function createCatMesh(furColor = 0xf59e0b, bellyColor = 0xfef3c7) {
+  const group = new THREE.Group();
+  const furMat = stdMat(furColor, 0.85, 0.02);
+  const bellyMat = stdMat(bellyColor, 0.9, 0.02);
+  const noseMat = stdMat(0xf472b6, 0.5);
+  const eyeMat = stdMat(0x111827, 0.2);
+
+  const body = new THREE.Mesh(geo('cat_body', () => new THREE.CapsuleGeometry(0.11, 0.28, 4, 8)), furMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.set(0, 0.2, 0);
+  body.castShadow = true;
+  group.add(body);
+
+  const chest = new THREE.Mesh(geo('cat_chest', () => new THREE.SphereGeometry(0.085, 7, 7)), bellyMat);
+  chest.position.set(0, 0.19, 0.16);
+  group.add(chest);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.3, 0.22);
+  const head = new THREE.Mesh(geo('cat_head', () => new THREE.SphereGeometry(0.115, 8, 8)), furMat);
+  head.scale.set(1.06, 0.95, 1.0);
+  headGroup.add(head);
+
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(geo('cat_ear', () => new THREE.ConeGeometry(0.042, 0.08, 4)), furMat);
+    ear.position.set(sx * 0.068, 0.1, 0.0);
+    ear.rotation.z = -sx * 0.25;
+    headGroup.add(ear);
+
+    const eye = new THREE.Mesh(geo('cat_eye', () => new THREE.SphereGeometry(0.016, 6, 6)), eyeMat);
+    eye.position.set(sx * 0.042, 0.02, 0.1);
+    headGroup.add(eye);
+  }
+  const nose = new THREE.Mesh(geo('cat_nose', () => new THREE.SphereGeometry(0.014, 5, 5)), noseMat);
+  nose.position.set(0, -0.01, 0.112);
+  headGroup.add(nose);
+  group.add(headGroup);
+
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(0, 0.24, -0.2);
+  const tail = new THREE.Mesh(geo('cat_tail', () => new THREE.CapsuleGeometry(0.024, 0.24, 3, 6)), furMat);
+  tail.position.set(0, 0.12, -0.06);
+  tail.rotation.x = -0.45;
+  tailGroup.add(tail);
+  group.add(tailGroup);
+
+  const pawOffsets = [[-0.06, 0.13], [0.06, 0.13], [-0.06, -0.13], [0.06, -0.13]];
+  const paws = [];
+  for (const [px, pz] of pawOffsets) {
+    const paw = new THREE.Mesh(geo('cat_paw', () => new THREE.CylinderGeometry(0.028, 0.03, 0.14, 6)), bellyMat);
+    paw.position.set(px, 0.07, pz);
+    group.add(paw);
+    paws.push(paw);
+  }
+
+  return { group, headGroup, tailGroup, paws, body };
+}
+
+// === MESIN CAPIT / ARCADE MINI KOIN ===
+export function createArcadeMachine() {
+  const group = new THREE.Group();
+  const baseMat = stdMat(0x1e1b4b, 0.45, 0.25);
+  const trimMat = stdMat(0xf59e0b, 0.35, 0.45);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.1,
+  });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.85,
+  });
+
+  const base = new THREE.Mesh(geo('arc_base', () => new THREE.BoxGeometry(0.92, 0.86, 0.82)), baseMat);
+  base.position.y = 0.43;
+  base.castShadow = true;
+  group.add(base);
+
+  const topCap = new THREE.Mesh(geo('arc_top', () => new THREE.BoxGeometry(0.96, 0.26, 0.86)), trimMat);
+  topCap.position.y = 1.88;
+  group.add(topCap);
+
+  const marquee = new THREE.Mesh(geo('arc_marq', () => new THREE.BoxGeometry(0.84, 0.18, 0.06)), screenMat);
+  marquee.position.set(0, 1.88, 0.42);
+  group.add(marquee);
+
+  for (const sx of [-0.42, 0.42]) {
+    for (const sz of [-0.36, 0.36]) {
+      const post = new THREE.Mesh(geo('arc_post', () => new THREE.BoxGeometry(0.06, 0.9, 0.06)), trimMat);
+      post.position.set(sx, 1.31, sz);
+      group.add(post);
+    }
+  }
+  const glassBox = new THREE.Mesh(geo('arc_glass', () => new THREE.BoxGeometry(0.8, 0.86, 0.72)), glassMat);
+  glassBox.position.y = 1.31;
+  group.add(glassBox);
+
+  const plushColors = [0xf43f5e, 0xfacc15, 0x38bdf8, 0x4ade80];
+  plushColors.forEach((col, i) => {
+    const p = new THREE.Mesh(geo('arc_plush', () => new THREE.SphereGeometry(0.11, 7, 7)), stdMat(col, 0.8));
+    p.position.set(-0.22 + (i % 2) * 0.44, 0.96, -0.14 + Math.floor(i / 2) * 0.28);
+    group.add(p);
+  });
+
+  const panel = new THREE.Mesh(geo('arc_panel', () => new THREE.BoxGeometry(0.76, 0.12, 0.22)), trimMat);
+  panel.position.set(0, 0.84, 0.46);
+  group.add(panel);
+  const stick = new THREE.Mesh(geo('arc_stick', () => new THREE.SphereGeometry(0.04, 6, 6)), stdMat(0xef4444, 0.3));
+  stick.position.set(-0.18, 0.96, 0.46);
+  group.add(stick);
+
+  return { group, marqueeMat: screenMat };
+}
+
+// === BAK WASTAFEL CUCI PIRING STAINLESS ===
+export function createDishSinkStation() {
+  const group = new THREE.Group();
+  const steelMat = stdMat(0xcbd5e1, 0.26, 0.72);
+  const darkSteel = stdMat(0x475569, 0.38, 0.65);
+
+  const body = new THREE.Mesh(geo('sink_body', () => new THREE.BoxGeometry(1.65, 0.86, 0.78)), steelMat);
+  body.position.y = 0.43;
+  body.castShadow = true;
+  group.add(body);
+
+  const basin = new THREE.Mesh(geo('sink_basin', () => new THREE.BoxGeometry(1.38, 0.08, 0.56)), darkSteel);
+  basin.position.set(0, 0.87, 0);
+  group.add(basin);
+
+  const water = new THREE.Mesh(
+    geo('sink_water', () => new THREE.BoxGeometry(1.26, 0.03, 0.46)),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.62, roughness: 0.12 })
+  );
+  water.position.set(0, 0.89, 0);
+  group.add(water);
+
+  const spoutBase = new THREE.Mesh(geo('sink_tap', () => new THREE.CylinderGeometry(0.03, 0.035, 0.32, 6)), steelMat);
+  spoutBase.position.set(0, 1.04, -0.28);
+  const spoutTop = new THREE.Mesh(geo('sink_tap2', () => new THREE.BoxGeometry(0.05, 0.05, 0.24)), steelMat);
+  spoutTop.position.set(0, 1.2, -0.18);
+  group.add(spoutBase, spoutTop);
+
+  const stackGroup = new THREE.Group();
+  stackGroup.position.set(-0.22, 0.92, 0);
+  group.add(stackGroup);
+
+  const plates = [];
+  const plateGeo = geo('sink_plate', () => new THREE.CylinderGeometry(0.16, 0.12, 0.032, 10));
+  const plateMatA = stdMat(0xe2e8f0, 0.4);
+  const plateMatB = stdMat(0xcbd5e1, 0.4);
+  for (let i = 0; i < 8; i++) {
+    const plate = new THREE.Mesh(plateGeo, i % 2 === 0 ? plateMatA : plateMatB);
+    plate.position.set((i % 3) * 0.02 - 0.02, i * 0.032 + 0.02, 0);
+    plate.visible = false;
+    stackGroup.add(plate);
+    plates.push(plate);
+  }
+
+  return { group, stackGroup, water, plates };
+}
+
+// === SOFA KULIT MEWAH (VIP & LANTAI 2) ===
+export function createPlushSofa(color = 0x7c2d12, trimColor = 0xfbbf24) {
+  const g = new THREE.Group();
+  const mat = stdMat(color, 0.76);
+  const trim = stdMat(trimColor, 0.35, 0.6);
+
+  const seat = new THREE.Mesh(geo('sofa_seat', () => new THREE.BoxGeometry(2.0, 0.38, 0.84)), mat);
+  seat.position.y = 0.26;
+  seat.castShadow = true;
+  const back = new THREE.Mesh(geo('sofa_back', () => new THREE.BoxGeometry(2.0, 0.64, 0.2)), mat);
+  back.position.set(0, 0.56, -0.34);
+  const armL = new THREE.Mesh(geo('sofa_arm', () => new THREE.BoxGeometry(0.2, 0.5, 0.84)), mat);
+  armL.position.set(-0.92, 0.42, 0);
+  const armR = armL.clone();
+  armR.position.x = 0.92;
+  const baseTrim = new THREE.Mesh(geo('sofa_trim', () => new THREE.BoxGeometry(2.04, 0.07, 0.86)), trim);
+  baseTrim.position.y = 0.07;
+  g.add(seat, back, armL, armR, baseTrim);
+  return g;
+}
+

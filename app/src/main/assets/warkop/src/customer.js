@@ -308,11 +308,79 @@ export class CustomerManager {
 
     this.onlineOfferTimer = 14;
     this.cateringOfferTimer = 28;
+    this.groupCarTimer = 46 + Math.random() * 22;
     this.pendingCateringOffer = null;
     this.rushEventTimer = 70;
     this.rushEventActive = false;
     this.rushEventRemaining = 0;
     this.viralBoostTimer = 0;
+    this.dailySalesByProd = {};
+    this.reviews = [];
+  }
+
+  getScheduledRushLabel() {
+    const t = this.world.timeOfDay ?? 7;
+    if (t >= 11.5 && t <= 13.5) return 'Jam Makan Siang';
+    if (t >= 18.5 && t <= 21.0) return 'Jam Ramai Malam';
+    return '';
+  }
+
+  getFavoriteMenuItem() {
+    let bestId = null;
+    let bestQty = 0;
+    for (const [id, qty] of Object.entries(this.dailySalesByProd || {})) {
+      if (qty > bestQty) {
+        bestQty = qty;
+        bestId = id;
+      }
+    }
+    if (!bestId || bestQty <= 0) return null;
+    const prod = this.catalog.get(bestId);
+    return prod ? { id: bestId, name: prod.name, icon: prod.icon, qty: bestQty } : null;
+  }
+
+  getActivePromoLabel() {
+    const t = this.world.timeOfDay ?? 7;
+    if (this.world.weather === 'hujan') return { title: 'PROMO MUSIM HUJAN', sub: 'Kopi & Mie +20% Tip!', color: '#38bdf8' };
+    if (this.world.weather === 'berangin') return { title: 'HANGATKAN BADAN', sub: 'Kopi Susu & Gorengan!', color: '#a3e635' };
+    const cal = this.world.getCalendarEvent?.();
+    if (cal?.id && cal.id !== 'normal') return { title: cal.label.replace(/^[^\w\s]+\s*/, ''), sub: `Bonus Tip +${Math.round(cal.tipBonus * 100)}%`, color: '#f43f5e' };
+    if (t >= 18.0) return { title: 'PAKET BEGADANG', sub: 'Kopi + Gorengan Hemat', color: '#f59e0b' };
+    const fav = this.getFavoriteMenuItem();
+    if (fav) return { title: `FAVORIT: ${fav.name.toUpperCase()}`, sub: `Terjual ${fav.qty}x hari ini!`, color: '#facc15' };
+    return { title: 'PAKET NONGKRONG', sub: 'Mie + Es Teh Spesial', color: '#facc15' };
+  }
+
+  _recordReview(customer, order, patienceRatio, isCombo) {
+    const stars = patienceRatio > 0.65 ? 5 : patienceRatio > 0.38 ? 4 : patienceRatio > 0.18 ? 3 : 2;
+    const goodNotes = [
+      'Mantap banget, tempatnya nyaman & bersih!',
+      'Kopi & mienya bikin nagih, bakal balik lagi.',
+      'Pelayanan cepet, cocok buat nongkrong!',
+      isCombo ? 'Paket kombonya hemat & ngenyangin!' : 'Porsinya pas, rasanya mantul!',
+    ];
+    const okNotes = [
+      'Enak sih, tapi agak rame aja tadi.',
+      'Lumayan buat ngopi santai sore.',
+    ];
+    const badNotes = [
+      'Agak lama nunggunya, semoga makin cepat ya.',
+    ];
+    const text =
+      stars >= 5
+        ? goodNotes[Math.floor(Math.random() * goodNotes.length)]
+        : stars >= 4
+          ? okNotes[Math.floor(Math.random() * okNotes.length)]
+          : badNotes[0];
+    const firstItem = order.items?.[0]?.name || 'Menu Warkop';
+    this.reviews.unshift({
+      name: customer?.label || order.customerName || 'Pelanggan',
+      stars,
+      item: firstItem,
+      text,
+      time: this.world.getTimeLabel?.() || '12:00',
+    });
+    if (this.reviews.length > 15) this.reviews.length = 15;
   }
 
   _snapY(pos, forceFloor = null) {
@@ -417,7 +485,10 @@ export class CustomerManager {
         customAttract +
         skillAttract +
         (this.missionManager.reputation - 3) * 0.15;
-      const rushMult = this.rushEventActive ? 1.8 : 1.0;
+      const calEv = this.world.getCalendarEvent?.() || { crowdMult: 1.0, tipBonus: 0 };
+      const schedRush = this.getScheduledRushLabel();
+      const rushMult = this.rushEventActive ? 1.8 : schedRush ? 1.45 : 1.0;
+      const weatherMult = this.world.weather === 'hujan' ? 1.18 : this.world.weather === 'berangin' ? 1.1 : 1.0;
       const viralMult = this.viralBoostTimer > 0 ? 1.65 : 1.0;
       // Ombak keramaian acak (kadang santai, kadang sedang, kadang ramai)
       this.crowdWaveTimer -= dt;
@@ -428,7 +499,7 @@ export class CustomerManager {
       }
 
       const nightPenalty = this.world.timeOfDay >= 20.5 ? 0.62 : 1.0;
-      this.spawnTimer -= dt * attraction * rushMult * viralMult * nightPenalty * this.crowdWaveMult;
+      this.spawnTimer -= dt * attraction * rushMult * weatherMult * calEv.crowdMult * viralMult * nightPenalty * this.crowdWaveMult;
 
       // Tanpa batas maksimal kaku: otomatis menyesuaikan meja kosong & antrean konter secara alami!
       const cleanTableCount = this.world.tables.filter((t) => t.state === 'clean').length;
@@ -437,6 +508,20 @@ export class CustomerManager {
       if (this.spawnTimer <= 0 && canAcceptWalkIn) {
         this._trySpawnWalkIn(callbacks, cleanTableCount === 0);
         this.spawnTimer = 3.2 + Math.random() * 7.8;
+      }
+
+      // Parkir Mobil & Pengunjung Rombongan (2-3 orang turun bareng saat meja cukup!)
+      this.groupCarTimer -= dt;
+      if (this.groupCarTimer <= 0) {
+        this.groupCarTimer = 54 + Math.random() * 34;
+        if (cleanTableCount >= 2 && !this.world.groupCarState?.active) {
+          this.world.dispatchGroupCar?.();
+          const groupSize = Math.min(cleanTableCount, 2 + (Math.random() < 0.45 ? 1 : 0));
+          for (let g = 0; g < groupSize; g++) {
+            this._trySpawnWalkIn(callbacks, false, 0.2 + (g - 1) * 0.75, 8.95, true);
+          }
+          callbacks.onToast?.(`🚙 Mobil rombongan tiba! ${groupSize} tamu masuk bersama!`);
+        }
       }
 
       // Pesanan Online Ojol OTOMATIS (motor Ojol datang & driver turun bawa tas pesanan!)
@@ -522,16 +607,17 @@ export class CustomerManager {
     return basePool[Math.floor(Math.random() * basePool.length)];
   }
 
-  _trySpawnWalkIn(callbacks, forceTakeaway = false) {
+  _trySpawnWalkIn(callbacks, forceTakeaway = false, overrideX = null, overrideZ = null, awaitGroupCar = false) {
     const typeDef = this._pickType();
-    const isTakeaway = forceTakeaway || typeDef.kuotaOnly ? true : !typeDef.isNobarGuest && Math.random() < (0.18 + Math.random() * 0.24);
+    const isTakeaway = forceTakeaway || typeDef.kuotaOnly ? true : !typeDef.isNobarGuest && overrideX === null && Math.random() < (0.18 + Math.random() * 0.24);
     const cleanTables = this.world.tables.filter((t) => t.state === 'clean');
     if (!isTakeaway && cleanTables.length === 0) return;
 
-    const spawnSide = Math.random() < 0.5 ? -22 : 22;
-    const spawnZ = (this.world.frontZ ?? 4.6) + 3.4;
+    const spawnSide = overrideX !== null ? overrideX : Math.random() < 0.5 ? -22 : 22;
+    const spawnZ = overrideZ !== null ? overrideZ : (this.world.frontZ ?? 4.6) + 3.4;
     const mesh = createHumanoidMesh(typeDef);
     mesh.group.position.set(spawnSide, 0, spawnZ);
+    if (awaitGroupCar) mesh.group.visible = false;
     this.scene.add(mesh.group);
 
     let targetTable = null;
@@ -562,12 +648,13 @@ export class CustomerManager {
       isTakeaway,
       isOnline: false,
       isCatering: false,
+      isGroupGuest: !!awaitGroupCar,
       isVipGuest: !!typeDef.isVipGuest,
       isNobarGuest: !!typeDef.isNobarGuest,
       isKasbonRequest: false,
       mesh,
       table: targetTable,
-      state: 'entering',
+      state: awaitGroupCar ? 'awaiting_vehicle' : 'entering',
       waypoints: this._buildPathToTarget(
         new THREE.Vector3(spawnSide, 0, spawnZ),
         isTakeaway ? counterPos : targetTable.seatPos,
@@ -797,6 +884,7 @@ export class CustomerManager {
     if (available.length === 0) return [];
 
     const isRain = this.world.weather === 'hujan';
+    const isWind = this.world.weather === 'berangin';
     const isHot = this.world.weather === 'panas';
     const count =
       minCount && maxCount
@@ -817,9 +905,10 @@ export class CustomerManager {
       const weighted = pool.map((p) => {
         let w = p.popularity;
         if (typeDef.preferCategories.includes(p.id)) w *= 2.1;
-        if (isRain && p.warmPreference >= 0.7) w *= 2.2;
+        if (isRain && p.warmPreference >= 0.7) w *= 2.4;
+        if (isWind && p.warmPreference >= 0.6) w *= 1.85;
         if (isHot && p.warmPreference <= 0.35 && p.category === 'Minuman') w *= 2.4;
-        if (!isRain && !isHot && p.id === 'es_teh') w *= 1.3;
+        if (!isRain && !isHot && !isWind && p.id === 'es_teh') w *= 1.3;
         return { p, w };
       });
       const totalW = weighted.reduce((s, x) => s + x.w, 0);
@@ -882,7 +971,11 @@ export class CustomerManager {
     if (c.state === 'awaiting_vehicle') {
       const ready = c.isOnline
         ? this.world.ojolState?.phase === 'parked'
-        : this.world.cateringState?.phase === 'parked';
+        : c.isCatering
+          ? this.world.cateringState?.phase === 'parked'
+          : c.isGroupGuest
+            ? this.world.groupCarState?.phase === 'parked'
+            : true;
       if (ready) {
         c.mesh.group.visible = true;
         c.state = 'entering';
@@ -1142,16 +1235,32 @@ export class CustomerManager {
     if (c) this._dequeueCashier(c.id);
     const patienceRatio = c ? Math.max(0, c.patience / c.patienceMax) : 0.8;
     const skillTipRate = this.expansionManager?.getTipBonusRate() ?? 0;
+    const calTip = this.world.getCalendarEvent?.()?.tipBonus || 0;
+    const rainHotBonus = this.world.weather === 'hujan' && order.items.some((it) => /kopi|mie|bakso|soto|jahe/i.test(it.name)) ? 0.2 : 0;
+    const hasFood = order.items.some((it) => it.station === 'kompor' || it.station === 'etalase');
+    const hasDrink = order.items.some((it) => it.station === 'bar_kopi');
+    const isCombo = hasFood && hasDrink;
+    const fav = this.getFavoriteMenuItem();
+    const hasFav = fav && order.items.some((it) => it.id === fav.id);
+    const comboAndFavBonus = (isCombo ? 0.1 : 0) + (hasFav ? 0.12 : 0);
     const tipRate =
       this.upgradeManager.getTipBonusRate() +
       skillTipRate +
+      calTip +
+      rainHotBonus +
+      comboAndFavBonus +
       (patienceRatio > 0.55 ? 0.08 : 0) +
-      (this.rushEventActive ? 0.1 : 0);
+      (this.rushEventActive || this.getScheduledRushLabel() ? 0.1 : 0);
     const vipBonus = (c?.table?.isVip ? 0.25 : 0) + (c?.isVipGuest ? 0.65 : 0);
     const finalTotal = Math.round(order.totalPrice * (1 + tipRate + vipBonus));
 
     for (const item of order.items) {
       this.catalog.recordSale(item.id, item.qty, item.unitPrice);
+      this.dailySalesByProd[item.id] = (this.dailySalesByProd[item.id] || 0) + item.qty;
+    }
+
+    if (!order.isOnline && !order.isCatering) {
+      this._recordReview(c, order, patienceRatio, isCombo);
     }
 
     // Jika Food Vlogger VIP dilayani cepat -> Viral Hype!

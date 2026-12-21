@@ -1,5 +1,5 @@
 // Sistem Karyawan 3D Otomatis Realistis (Non-Kotak)
-// Batas tegas per jabatan: Barista 1, Koki 2, Kasir 1, Pelayan 3, Penjaga Internet/Kuota 1, Kebersihan 2.
+// Batas tegas per jabatan: Barista 1, Koki 2, Kasir 1, Pelayan 3, Penjaga Internet/Kuota 1, Kebersihan 4.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { createRealisticHumanoid, applyFaceExpression } from './models.js';
@@ -10,7 +10,7 @@ export const ROLE_MAX_CAPS = {
   koki: 2,
   barista: 1,
   pelayan: 3,
-  kebersihan: 2,
+  kebersihan: 4,
 };
 
 export const EMPLOYEE_ROLES = [
@@ -120,7 +120,7 @@ function createEmployeeMesh(roleDef, slotIndex = 0) {
     prop = 'broom';
   }
 
-  return createRealisticHumanoid({
+  const mesh = createRealisticHumanoid({
     skinHex: slotIndex % 2 === 0 ? '#d69e70' : '#c98e5e',
     hairHex: '#1e1b18',
     shirtColor: roleDef.shirtColor,
@@ -134,6 +134,78 @@ function createEmployeeMesh(roleDef, slotIndex = 0) {
     prop,
     expression: 'happy',
   });
+  // Clone material baju agar penggantian warna seragam tidak ikut mengubah baju pembeli
+  if (mesh.shirtMat && mesh.torso) {
+    const clonedShirt = mesh.shirtMat.clone();
+    mesh.group.traverse((child) => {
+      if (child.isMesh && child.material === mesh.shirtMat) {
+        child.material = clonedShirt;
+      }
+    });
+    mesh.shirtMat = clonedShirt;
+  }
+  return mesh;
+}
+
+function createWaiterTray() {
+  const g = new THREE.Group();
+  g.position.set(0, 0.24, 0.42);
+
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.032, 0.4),
+    new THREE.MeshStandardMaterial({ color: 0x5c3415, roughness: 0.65 })
+  );
+  g.add(tray);
+
+  // Lis pinggiran nampan
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x3b1f0b, roughness: 0.55 });
+  const rimF = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.05, 0.025), rimMat);
+  rimF.position.set(0, 0.015, 0.19);
+  const rimB = rimF.clone();
+  rimB.position.z = -0.19;
+  const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.05, 0.4), rimMat);
+  rimL.position.set(-0.275, 0.015, 0);
+  const rimR = rimL.clone();
+  rimR.position.x = 0.275;
+  g.add(rimF, rimB, rimL, rimR);
+
+  // Mangkuk / piring makanan
+  const bowlRim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.125, 0.082, 0.082, 12),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
+  );
+  bowlRim.position.set(-0.1, 0.056, 0);
+  const foodMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 });
+  const foodObj = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.032, 12), foodMat);
+  foodObj.position.set(-0.1, 0.086, 0);
+  g.add(bowlRim, foodObj);
+
+  // Gelas kopi / minuman
+  const cupObj = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.044, 0.125, 10),
+    new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.4 })
+  );
+  cupObj.position.set(0.15, 0.078, -0.02);
+  const lid = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.056, 0.056, 0.018, 10),
+    new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.4 })
+  );
+  lid.position.set(0, 0.068, 0);
+  cupObj.add(lid);
+  g.add(cupObj);
+
+  // Kartu paket Kuota / WiFi (muncul jika pesanan kuota)
+  const cardObj = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.018, 0.16),
+    new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.35, roughness: 0.3 })
+  );
+  cardObj.position.set(0, 0.032, 0.02);
+  cardObj.visible = false;
+  g.add(cardObj);
+
+  g.visible = false;
+  g.userData = { foodObj, foodMat, bowlRim, cupObj, cardObj };
+  return g;
 }
 
 export class EmployeeManager {
@@ -195,6 +267,8 @@ export class EmployeeManager {
       const cleanerSpots = [
         new THREE.Vector3(-6.2, floorY, 0.5),
         new THREE.Vector3(4.9, floorY, 0.5),
+        new THREE.Vector3(-1.4, floorY, 3.2),
+        new THREE.Vector3(2.8, floorY, 1.4),
       ];
       return cleanerSpots[slotIndex % cleanerSpots.length].clone();
     }
@@ -226,6 +300,11 @@ export class EmployeeManager {
     if (!this.canHireRole(roleId)) return null;
     const sameRoleCount = this.getRoleCount(roleId);
     const mesh = createEmployeeMesh(def, sameRoleCount);
+    let carryTray = null;
+    if (roleId === 'pelayan') {
+      carryTray = createWaiterTray();
+      mesh.body.add(carryTray);
+    }
     const home = this._getHomePos(roleId, sameRoleCount);
     mesh.group.position.copy(home);
     mesh.group.rotation.y = this._getStationFacing(roleId);
@@ -248,9 +327,63 @@ export class EmployeeManager {
       activeTask: null,
       animTime: Math.random() * 4,
       mesh,
+      carryTray,
+      defaultShirtColor: def.shirtColor,
     };
+    const customUniform = this.upgradeManager?.customization?.uniformColor || 0;
+    if (customUniform && mesh.shirtMat) {
+      mesh.shirtMat.color.setHex(customUniform);
+    }
     this.employees.push(emp);
     return emp;
+  }
+
+  applyUniformColor(hex) {
+    for (const emp of this.employees) {
+      if (emp.mesh?.shirtMat) {
+        emp.mesh.shirtMat.color.setHex(hex && hex > 0 ? hex : emp.defaultShirtColor);
+        emp.mesh.shirtMat.needsUpdate = true;
+      }
+    }
+  }
+
+  getLowStaminaCount() {
+    return this.employees.filter((e) => e.stamina <= 32).length;
+  }
+
+  _syncWaiterTray(emp, order) {
+    if (!emp.carryTray) return;
+    if (!order) {
+      emp.carryTray.visible = false;
+      return;
+    }
+    emp.carryTray.visible = true;
+    const { foodObj, foodMat, bowlRim, cupObj, cardObj } = emp.carryTray.userData || {};
+    const isKuota = order.items?.some((it) => it.station === 'konter_kuota');
+    const hasDrink = order.items?.some((it) => it.station === 'bar_kopi');
+    const hasFood = order.items?.some((it) => it.station === 'kompor' || it.station === 'etalase');
+    if (foodMat) {
+      const firstFood = order.items?.find((it) => it.station === 'kompor' || it.station === 'etalase');
+      foodMat.color.setHex(firstFood?.meshColor ?? 0xd97706);
+    }
+    if (cardObj) cardObj.visible = !!isKuota;
+    if (foodObj) foodObj.visible = !isKuota && (hasFood || !hasDrink);
+    if (bowlRim) bowlRim.visible = !isKuota && (hasFood || !hasDrink);
+    if (cupObj) cupObj.visible = !isKuota && (hasDrink || !hasFood);
+  }
+
+  _abortTaskToHome(emp) {
+    emp.activeTask = null;
+    this._syncWaiterTray(emp, null);
+    if (emp.mesh.group.position.distanceTo(emp.homePos) > 0.25) {
+      emp.state = 'returning';
+      emp.waypoints = this._buildEmpWaypoints(emp.mesh.group.position, emp.homePos, false);
+      emp.targetPos = emp.waypoints[0] || emp.homePos.clone();
+    } else {
+      emp.targetPos = null;
+      emp.waypoints = [];
+      emp.state = 'idle';
+    }
   }
 
   hire(roleId) {
@@ -301,6 +434,14 @@ export class EmployeeManager {
       }
 
       if (emp.state === 'working') {
+        // Jika meja sudah bersih (dibersihkan pemain/petugas lain), batalkan langsung agar tidak menyapu ulang
+        if (emp.activeTask?.type === 'clean') {
+          const table = this.world.tables.find((t) => t.id === emp.activeTask.tableId);
+          if (!table || table.state !== 'dirty') {
+            this._abortTaskToHome(emp);
+            continue;
+          }
+        }
         emp.stamina = Math.max(20, emp.stamina - dt * 1.4);
         emp.workTimer -= dt * skillMult;
         if (!stationary && emp.activeTask?.type === 'deliver') {
@@ -313,6 +454,7 @@ export class EmployeeManager {
         if (emp.workTimer <= 0) {
           this._finishTask(emp, callbacks);
           emp.activeTask = null;
+          this._syncWaiterTray(emp, null);
           if (!stationary && emp.mesh.group.position.distanceTo(emp.homePos) > 0.25) {
             emp.state = 'returning';
             emp.waypoints = this._buildEmpWaypoints(emp.mesh.group.position, emp.homePos, false);
@@ -325,6 +467,14 @@ export class EmployeeManager {
       }
 
       if (!stationary && (emp.state === 'moving' || emp.state === 'returning') && emp.targetPos) {
+        // Batal jalan ke meja yang sudah bersih sebelum sempat menyapu ulang
+        if (emp.state === 'moving' && emp.activeTask?.type === 'clean') {
+          const table = this.world.tables.find((t) => t.id === emp.activeTask.tableId);
+          if (!table || table.state !== 'dirty') {
+            this._abortTaskToHome(emp);
+            continue;
+          }
+        }
         emp.stamina = Math.max(20, emp.stamina - dt * 1.0);
         applyFaceExpression(emp.mesh, 'neutral');
         const speed = (3.4 + (emp.level - 1) * 0.35) * skillMult;
@@ -338,6 +488,7 @@ export class EmployeeManager {
             emp.mesh.group.rotation.y = this._getStationFacing(emp.role);
             emp.targetPos = null;
             emp.state = 'idle';
+            this._syncWaiterTray(emp, null);
           } else {
             emp.targetPos = null;
             this._onArrivedAtTarget(emp, callbacks);
@@ -346,6 +497,7 @@ export class EmployeeManager {
         continue;
       }
 
+      this._syncWaiterTray(emp, null);
       emp.stamina = Math.min(100, emp.stamina + dt * 3.5);
       emp.mesh.group.rotation.y = this._getStationFacing(emp.role);
       applyFaceExpression(emp.mesh, emp.role === 'koki' ? 'cooking' : 'happy');
@@ -409,6 +561,7 @@ export class EmployeeManager {
           ? table.servePos.clone()
           : (this.world.stations.konter_kuota?.staffPos || this.world.stations.meja_saji.workPos).clone();
         emp.activeTask = { type: 'deliver', orderId: readyOrder.id };
+        this._syncWaiterTray(emp, readyOrder);
         emp.waypoints = this._buildEmpWaypoints(emp.mesh.group.position, dest, !!table?.isUpper);
         emp.targetPos = emp.waypoints[0];
         emp.workDuration = (0.65 / this.upgradeManager.getServeSpeedMultiplier()) / speedFactor;
@@ -427,6 +580,7 @@ export class EmployeeManager {
       const dirtyTable = this.world.tables.find(
         (t) =>
           t.state === 'dirty' &&
+          !t.occupiedBy &&
           !this.employees.some((other) => other.activeTask?.type === 'clean' && other.activeTask.tableId === t.id)
       );
       if (dirtyTable) {
@@ -435,21 +589,49 @@ export class EmployeeManager {
         emp.targetPos = emp.waypoints[0];
         emp.workDuration = 1.45 / speedFactor;
         emp.state = 'moving';
+      } else if ((this.world.dirtySinkCount || 0) > 0 && this.world.stations.wastafel_cuci) {
+        const alreadyWashing = this.employees.some((other) => other.activeTask?.type === 'wash_sink');
+        if (!alreadyWashing) {
+          emp.activeTask = { type: 'wash_sink' };
+          const sinkWp = this.world.stations.wastafel_cuci.workPos.clone();
+          emp.waypoints = this._buildEmpWaypoints(emp.mesh.group.position, sinkWp, false);
+          emp.targetPos = emp.waypoints[0];
+          emp.workDuration = 2.0 / speedFactor;
+          emp.state = 'moving';
+        }
       }
     }
   }
 
   _buildEmpWaypoints(fromPos, toPos, targetIsUpper = false) {
     const st = this.world.stairInfo;
-    if (!st) return [toPos.clone()];
     const fromUpper = fromPos.y > 1.3;
     const pts = [];
-    if (!fromUpper && targetIsUpper) {
+    if (st && !fromUpper && targetIsUpper) {
+      if (fromPos.z < -5.85) {
+        pts.push(new THREE.Vector3(-6.3, 0.16, -6.7));
+        pts.push(new THREE.Vector3(-6.3, 0.16, -4.6));
+      }
       pts.push(new THREE.Vector3(st.centerX, 0.16, st.bottomZ + 0.45));
       pts.push(new THREE.Vector3(st.centerX, st.topY, st.topZ - 0.5));
-    } else if (fromUpper && !targetIsUpper) {
+    } else if (st && fromUpper && !targetIsUpper) {
       pts.push(new THREE.Vector3(st.centerX, st.topY, st.topZ - 0.5));
       pts.push(new THREE.Vector3(st.centerX, 0.16, st.bottomZ + 0.45));
+      if (toPos.z < -5.85) {
+        pts.push(new THREE.Vector3(-6.3, 0.16, -4.6));
+        pts.push(new THREE.Vector3(-6.3, 0.16, -6.7));
+      }
+    } else if (!fromUpper && !targetIsUpper) {
+      // Lewati pintu dapur resmi saat menyeberangi sekat dapur (z = -5.75)
+      const fromKitchen = fromPos.z < -5.85;
+      const toKitchen = toPos.z < -5.85;
+      if (!fromKitchen && toKitchen) {
+        pts.push(new THREE.Vector3(-6.3, 0.16, -4.6));
+        pts.push(new THREE.Vector3(-6.3, 0.16, -6.7));
+      } else if (fromKitchen && !toKitchen) {
+        pts.push(new THREE.Vector3(-6.3, 0.16, -6.7));
+        pts.push(new THREE.Vector3(-6.3, 0.16, -4.6));
+      }
     }
     pts.push(toPos.clone());
     return pts;
@@ -457,10 +639,15 @@ export class EmployeeManager {
 
   _onArrivedAtTarget(emp) {
     if (!emp.activeTask) {
-      emp.state = 'returning';
-      emp.waypoints = this._buildEmpWaypoints(emp.mesh.group.position, emp.homePos, false);
-      emp.targetPos = emp.waypoints[0] || emp.homePos.clone();
+      this._abortTaskToHome(emp);
       return;
+    }
+    if (emp.activeTask.type === 'clean') {
+      const table = this.world.tables.find((t) => t.id === emp.activeTask.tableId);
+      if (!table || table.state !== 'dirty') {
+        this._abortTaskToHome(emp);
+        return;
+      }
     }
     emp.state = 'working';
     emp.workTimer = emp.workDuration || 1.0;
@@ -485,6 +672,7 @@ export class EmployeeManager {
         }
       }
     } else if (task.type === 'deliver') {
+      this._syncWaiterTray(emp, null);
       this.customerManager.serveOrder(task.orderId, callbacks);
     } else if (task.type === 'cashier') {
       this.customerManager.completePayment(task.orderId, callbacks);
@@ -493,8 +681,11 @@ export class EmployeeManager {
       if (table && table.state === 'dirty') {
         table.state = 'clean';
         this.world.setTableVisualState(table, 'clean');
+        this.world.addDirtyDishesToSink?.(1);
         if (callbacks?.onTableCleaned) callbacks.onTableCleaned(table);
       }
+    } else if (task.type === 'wash_sink') {
+      this.world.washSinkDishes?.(1);
     }
   }
 
@@ -520,10 +711,19 @@ export class EmployeeManager {
     emp.mesh.rightLeg.rotation.x = -swing;
     emp.mesh.leftKnee.rotation.x = Math.max(0, -swing * 0.8);
     emp.mesh.rightKnee.rotation.x = Math.max(0, swing * 0.8);
-    emp.mesh.leftArm.rotation.x = -swing * 0.65;
-    emp.mesh.rightArm.rotation.x = swing * 0.65;
-    emp.mesh.leftElbow.rotation.x = -0.3;
-    emp.mesh.rightElbow.rotation.x = -0.3;
+    if (emp.carryTray?.visible) {
+      emp.mesh.leftArm.rotation.x = -0.92;
+      emp.mesh.rightArm.rotation.x = -0.92;
+      emp.mesh.leftArm.rotation.z = 0;
+      emp.mesh.rightArm.rotation.z = 0;
+      emp.mesh.leftElbow.rotation.x = -0.68;
+      emp.mesh.rightElbow.rotation.x = -0.68;
+    } else {
+      emp.mesh.leftArm.rotation.x = -swing * 0.65;
+      emp.mesh.rightArm.rotation.x = swing * 0.65;
+      emp.mesh.leftElbow.rotation.x = -0.3;
+      emp.mesh.rightElbow.rotation.x = -0.3;
+    }
     emp.mesh.body.position.y = 0.78 + Math.abs(Math.cos(emp.animTime * 9.5)) * 0.03;
     return false;
   }
@@ -542,6 +742,15 @@ export class EmployeeManager {
       emp.mesh.leftArm.rotation.z = sweep * 0.4;
       emp.mesh.leftElbow.rotation.x = -0.4;
       emp.mesh.body.position.y = 0.76;
+    } else if (emp.carryTray?.visible) {
+      const dip = Math.sin(emp.animTime * 6.0) * 0.08;
+      emp.mesh.rightArm.rotation.z = 0;
+      emp.mesh.leftArm.rotation.z = 0;
+      emp.mesh.rightArm.rotation.x = -0.82 + dip;
+      emp.mesh.leftArm.rotation.x = -0.82 + dip;
+      emp.mesh.rightElbow.rotation.x = -0.58;
+      emp.mesh.leftElbow.rotation.x = -0.58;
+      emp.mesh.body.position.y = 0.77;
     } else {
       emp.mesh.rightArm.rotation.z = 0;
       emp.mesh.leftArm.rotation.z = 0;

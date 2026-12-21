@@ -77,6 +77,8 @@ export class PlayerController {
     this.isGrounded = true;
     this.jumpForce = 7.4;
     this.gravity = 21.0;
+    this._coyoteTimer = 0;
+    this._jumpBufferTimer = 0;
     this._stepTime = 0;
 
     // Mode Mengendarai Motor Skutik
@@ -304,10 +306,16 @@ export class PlayerController {
   }
 
   jump() {
-    if (this.isRidingBike || !this.isGrounded || this.state === 'cook') return false;
-    this.vy = this.jumpForce;
-    this.isGrounded = false;
-    return true;
+    if (this.isRidingBike || this.state === 'cook') return false;
+    if (this.isGrounded || this._coyoteTimer > 0) {
+      this.vy = this.jumpForce;
+      this.isGrounded = false;
+      this._coyoteTimer = 0;
+      this._jumpBufferTimer = 0;
+      return true;
+    }
+    this._jumpBufferTimer = 0.16;
+    return false;
   }
 
   _syncCarriedVisual(trayGroup) {
@@ -396,7 +404,14 @@ export class PlayerController {
       this.setExpression('happy');
     }
 
-    // Fisika gravitasi & pendaratan tepat di atas lantai / tangga
+    // Fisika gravitasi, coyote time & jump buffer agar loncat selalu responsif saat berjalan
+    if (this._jumpBufferTimer > 0) this._jumpBufferTimer = Math.max(0, this._jumpBufferTimer - dt);
+    if (this.isGrounded) {
+      this._coyoteTimer = 0.16;
+    } else {
+      this._coyoteTimer = Math.max(0, this._coyoteTimer - dt);
+    }
+
     const px = this.group.position.x;
     const pz = this.group.position.z;
     const groundY = this._computeGroundHeight(px, pz, this.group.position.y, stairInfo, floorHeightFn);
@@ -408,6 +423,7 @@ export class PlayerController {
         this.group.position.y = groundY;
         this.vy = 0;
         this.isGrounded = true;
+        this._coyoteTimer = 0.16;
       } else {
         this.isGrounded = false;
       }
@@ -415,6 +431,14 @@ export class PlayerController {
       this.group.position.y = groundY;
       this.vy = 0;
       this.isGrounded = true;
+      this._coyoteTimer = 0.16;
+    }
+
+    if (this.isGrounded && this._jumpBufferTimer > 0 && this.state !== 'cook') {
+      this.vy = this.jumpForce;
+      this.isGrounded = false;
+      this._coyoteTimer = 0;
+      this._jumpBufferTimer = 0;
     }
 
     this._animate(dt);
@@ -478,7 +502,8 @@ export class PlayerController {
     }
 
     const moved = Math.hypot(nx - b.group.position.x, nz - b.group.position.z);
-    b.group.position.set(nx, 0.0, nz);
+    const bikeGroundY = nz >= 7.1 && nz <= 9.6 ? 0.15 : 0.0;
+    b.group.position.set(nx, bikeGroundY, nz);
     b.group.rotation.y = this.bikeYaw;
     b.group.rotation.x = this.bikeLean;
 
@@ -491,7 +516,7 @@ export class PlayerController {
     }
 
     // Tempatkan pemain duduk di jok motor
-    this.group.position.set(nx, 0.14, nz);
+    this.group.position.set(nx, bikeGroundY + 0.14, nz);
     this.group.rotation.y = this.bikeYaw + Math.PI / 2;
     this.human.group.position.set(0, 0.02, -0.15);
     this.human.group.rotation.z = this.bikeLean;

@@ -55,6 +55,12 @@ class WarkopGame {
     this._fpsAccum = 0;
     this.currentFps = 0;
     this._revCooldown = 0;
+    this._arcadeTimer = 14;
+    this._aBoardTimer = 0.5;
+    this._catPetCooldown = 0;
+    this._hudAccum = 1;
+    this._bubbleAccum = 1;
+    this._lastPromptKey = '';
   }
 
   _setLoadingProgress(pct, text) {
@@ -158,6 +164,13 @@ class WarkopGame {
       if (saved.world.weather) {
         this.world.weather = saved.world.weather;
         this.world.rainGroup.visible = this.world.weather === 'hujan';
+        if (this.world.windLeafGroup) {
+          this.world.windLeafGroup.visible = this.world.weather === 'berangin';
+        }
+      }
+      if (saved.world.dirtySinkCount) {
+        this.world.dirtySinkCount = saved.world.dirtySinkCount;
+        this.world._refreshSinkVisual?.();
       }
       this.world.setShopOpen(saved.world.isShopOpen ?? true);
     }
@@ -180,6 +193,12 @@ class WarkopGame {
       this.expansion
     );
     this.customerManager.setMaxCustomers(this.settings.maxNpc);
+    if (saved?.reviews && Array.isArray(saved.reviews)) {
+      this.customerManager.reviews = saved.reviews.slice(0, 15);
+    }
+    if (saved?.dailySalesByProd && typeof saved.dailySalesByProd === 'object') {
+      this.customerManager.dailySalesByProd = { ...saved.dailySalesByProd };
+    }
 
     this.employeeManager = new EmployeeManager(
       this.scene,
@@ -803,9 +822,10 @@ class WarkopGame {
           this._startPlayerTask('clean', `Membersihkan Meja ${dirtyTable.index}...`, 1.35, () => {
             dirtyTable.state = 'clean';
             this.world.setTableVisualState(dirtyTable, 'clean');
+            this.world.addDirtyDishesToSink?.(1);
             this.sfx.cleanChime();
             this.mission.addXp(18);
-            this.ui.showToast(`✨ Meja ${dirtyTable.index} bersih kembali (+18 XP)!`);
+            this.ui.showToast(`✨ Meja ${dirtyTable.index} bersih & piring ditaruh di wastafel (+18 XP)!`);
           });
         },
       };
@@ -879,6 +899,42 @@ class WarkopGame {
                 : '🔴 Warung DITUTUP! Pembeli baru tidak masuk lagi.'
             );
             this.saveGame(false);
+          },
+        };
+      }
+
+      const sinkSt = this.world.stations.wastafel_cuci;
+      if (sinkSt && (this.world.dirtySinkCount || 0) > 0 && pPos.distanceTo(sinkSt.pos) < 2.2) {
+        const cnt = this.world.dirtySinkCount;
+        return {
+          available: true,
+          icon: '🧽',
+          label: `Cuci Piring (${cnt})`,
+          action: () => {
+            this._startPlayerTask('clean', `Mencuci piring di wastafel...`, 1.4, () => {
+              const washed = this.world.washSinkDishes?.(Math.min(3, this.world.dirtySinkCount || 0)) || 0;
+              this.sfx.cleanChime();
+              this.mission.addXp(16 * Math.max(1, washed));
+              this.mission.adjustReputation(0.03);
+              this.ui.showToast(`🧽 ${washed} piring bersih kinclong! (+${16 * Math.max(1, washed)} XP)`);
+            });
+          },
+        };
+      }
+
+      const catSt = this.world.stations.kucing_warkop;
+      if (catSt && pPos.distanceTo(catSt.pos) < 1.95 && this._catPetCooldown <= 0) {
+        return {
+          available: true,
+          icon: '🐱',
+          label: 'Elus Kucing Warkop',
+          action: () => {
+            this._catPetCooldown = 20;
+            this.sfx.playTone(660, 0.09, 'triangle', 0.11);
+            setTimeout(() => this.sfx.playTone(880, 0.12, 'triangle', 0.1), 90);
+            this.mission.addXp(12);
+            this.mission.adjustReputation(0.04);
+            this.ui.showToast('🐱 Meong~ Kucing senang dielus! Daya tarik pembeli naik (+12 XP)');
           },
         };
       }
@@ -1258,16 +1314,38 @@ class WarkopGame {
     const elec = Math.round(this.upgradeManager.getDailyElectricityCost() * elecDiscount);
     const report = this.economy.closeDay(this.world.day, wages, elec);
     this.mission.resetDailyMissions();
+    this.customerManager.dailySalesByProd = {};
     this.world.advanceToNextDay();
     const kasbonPaid = this.economy.settleDueKasbon(this.world.day);
     this.world.setShopOpen(true);
     this.ui.hideDaySummary();
     this.sfx.levelUp();
+    const calEv = this.world.getCalendarEvent?.();
     if (kasbonPaid.count > 0) {
       this.ui.showToast(`☀️ Hari ke-${this.world.day}! ${kasbonPaid.count} Kasbon lunas +${formatRupiah(kasbonPaid.repaid)}!`);
+    } else if (calEv?.id && calEv.id !== 'normal') {
+      this.ui.showToast(`☀️ Hari ke-${this.world.day}: ${calEv.label}! Pengunjung & tip meningkat!`);
     } else {
       this.ui.showToast(`☀️ Hari ke-${this.world.day} dimulai! Laba kemarin: ${formatRupiah(report.netProfit)}`);
     }
+    this.saveGame(false);
+  }
+
+  setBikeColor(hex) {
+    if (!Number.isFinite(hex)) return;
+    this.upgradeManager.customization.bikeColor = hex;
+    this.world.applyBikeColor?.(hex);
+    this.sfx.cleanChime();
+    this.ui.showToast('🛵 Warna skutik berhasil diganti!');
+    this.saveGame(false);
+  }
+
+  setUniformColor(hex) {
+    if (!Number.isFinite(hex)) return;
+    this.upgradeManager.customization.uniformColor = hex;
+    this.employeeManager.applyUniformColor?.(hex);
+    this.sfx.cleanChime();
+    this.ui.showToast(hex ? '👕 Seragam karyawan diperbarui!' : '👕 Seragam dikembalikan ke warna asli jabatan.');
     this.saveGame(false);
   }
 
@@ -1444,12 +1522,15 @@ class WarkopGame {
       mission: this.mission.serialize(),
       expansion: this.expansion.serialize(),
       employees: this.employeeManager.serialize(),
+      reviews: (this.customerManager.reviews || []).slice(0, 15),
+      dailySalesByProd: this.customerManager.dailySalesByProd || {},
       world: {
         day: this.world.day,
         timeOfDay: this.world.timeOfDay,
         weather: this.world.weather,
         isShopOpen: this.world.isShopOpen,
         isRestTime: this.world.isRestTime,
+        dirtySinkCount: this.world.dirtySinkCount || 0,
       },
     };
   }
@@ -1558,12 +1639,17 @@ class WarkopGame {
     );
     if (worldEvents.weatherChanged) {
       this.sfx.setRainActive(this.world.weather === 'hujan');
+      if (this.world.windLeafGroup) {
+        this.world.windLeafGroup.visible = this.world.weather === 'berangin';
+      }
       const wLabel =
         this.world.weather === 'hujan'
-          ? '🌧️ Hujan turun! Permintaan kopi & makanan hangat naik!'
-          : this.world.weather === 'panas'
-            ? '🔥 Cuaca Panas Terik! Permintaan es teh & minuman dingin naik!'
-            : '☀️ Cuaca kembali cerah.';
+          ? '🌧️ Hujan turun! Kopi & mie hangat laris +20% tip!'
+          : this.world.weather === 'berangin'
+            ? '🍃 Angin sore berhembus! Daun beterbangan & kopi hangat laris!'
+            : this.world.weather === 'panas'
+              ? '🔥 Cuaca Panas Terik! Permintaan es teh & minuman dingin naik!'
+              : '☀️ Cuaca kembali cerah.';
       this.ui.showToast(wLabel);
     }
     if (worldEvents.passedVehicleType) {
@@ -1621,9 +1707,40 @@ class WarkopGame {
     }
     this.prevCustomerCount = curCount;
 
+    // Cooldown elus kucing, pendapatan pasif Mesin Capit Arcade & update papan tulis A-board
+    if (this._catPetCooldown > 0) this._catPetCooldown = Math.max(0, this._catPetCooldown - dt);
+    if (!this.world.isRestTime && this.world.isShopOpen) {
+      this._arcadeTimer -= dt;
+      if (this._arcadeTimer <= 0) {
+        this._arcadeTimer = 18;
+        const coinIncome = Math.round((16000 + Math.random() * 14000) / 1000) * 1000;
+        this.economy.addIncome(coinIncome, 'Mesin Capit Arcade', 'Pendapatan koin hiburan pengunjung', 'bonus');
+        this.sfx.coin();
+        this.ui.showPaymentNotification(coinIncome, 'Mesin Capit');
+      }
+    }
+    this._aBoardTimer -= dt;
+    if (this._aBoardTimer <= 0) {
+      this._aBoardTimer = 2.5;
+      const promo = this.customerManager.getActivePromoLabel?.();
+      if (promo) {
+        this.world.updateABoard?.(promo.title, promo.sub, promo.color || '#facc15');
+      }
+    }
+
     const promptInfo = this._getNearestInteractPrompt();
-    this.ui.updateHUD(promptInfo);
-    this.ui.updateSpeechBubbles(this.customerManager.customers, this.camera);
+    const promptKey = `${!!promptInfo?.available}|${promptInfo?.label || ''}`;
+    this._hudAccum += dt;
+    if (this._hudAccum >= 0.2 || promptKey !== this._lastPromptKey) {
+      this._hudAccum = 0;
+      this._lastPromptKey = promptKey;
+      this.ui.updateHUD(promptInfo);
+    }
+    this._bubbleAccum += dt;
+    if (this._bubbleAccum >= 0.065) {
+      this._bubbleAccum = 0;
+      this.ui.updateSpeechBubbles(this.customerManager.customers, this.camera);
+    }
 
     // Auto-save berkala setiap 10 detik ke perangkat
     this.autoSaveAccum += dt;

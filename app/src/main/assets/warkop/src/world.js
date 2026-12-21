@@ -25,6 +25,10 @@ import {
   createStringLights,
   createDirtyDishMesh,
   createServedMealMesh,
+  createCatMesh,
+  createArcadeMachine,
+  createDishSinkStation,
+  createPlushSofa,
   stdMat,
 } from './models.js';
 import { CUSTOMIZATION_OPTIONS } from './upgrade.js';
@@ -77,6 +81,22 @@ export class WarkopWorld {
     this.ojolState = { active: false, phase: 'idle', timer: 0, targetX: 6.2, laneZ: 9.85, driverOut: false };
     this.cateringCar = null;
     this.cateringState = { active: false, phase: 'idle', timer: 0, targetX: -6.2, laneZ: 11.9, driverOut: false };
+    this.groupCar = null;
+    this.groupCarState = { active: false, phase: 'idle', timer: 0, targetX: 0.2, laneZ: 10.35 };
+    this.cat = null;
+    this.catState = { phase: 'walk', timer: 4, targetX: 1.5, targetZ: 6.3, animTime: 0 };
+    this.arcadeMachine = null;
+    this.sinkObj = null;
+    this.dirtySinkCount = 0;
+    this.aBoardGroup = null;
+    this.aBoardMat = null;
+    this._lastABoardKey = '';
+    this.festiveBannerGroup = null;
+    this.windLeafGroup = new THREE.Group();
+    this.windLeafPoints = null;
+    this.windLeafPositions = null;
+    scene.add(this.windLeafGroup);
+    this._lodAccum = 0;
     this.branchColliders = [];
     this.branchStations = {};
     this.branchFloors = [];
@@ -120,7 +140,8 @@ export class WarkopWorld {
     this.sunLight = new THREE.DirectionalLight(0xfff3d6, 1.45);
     this.sunLight.position.set(18, 28, 16);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    // Resolusi bayangan hemat GPU (4x lebih ringan di WebView Android, tetap tajam)
+    this.sunLight.shadow.mapSize.set(512, 512);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 75;
     const d = 24;
@@ -146,11 +167,102 @@ export class WarkopWorld {
     this._buildEnvironment();
     this._buildTokoGrosir();
     this._buildRainSystem();
+    this._buildWindLeavesSystem();
     this.rebuildWarkop();
     this._spawnVehicles();
     this._spawnPlayerBike();
     this._spawnOjolScooter();
     this._spawnCateringCar();
+    this._spawnGroupCar();
+    this._spawnCat();
+  }
+
+  getCalendarEvent() {
+    const d = this.day || 1;
+    if (d % 10 === 0) {
+      return { id: 'festival', label: '🎉 Festival Hari Raya', crowdMult: 1.5, tipBonus: 0.4, festive: true };
+    }
+    if (d % 7 === 6) {
+      return { id: 'malam_minggu', label: '🎶 Malam Minggu', crowdMult: 1.35, tipBonus: 0.25, festive: true };
+    }
+    if (d % 7 === 0) {
+      return { id: 'akhir_pekan', label: '👨‍👩‍👧 Akhir Pekan', crowdMult: 1.28, tipBonus: 0.15, festive: false };
+    }
+    return { id: 'normal', label: '', crowdMult: 1.0, tipBonus: 0, festive: false };
+  }
+
+  applyBikeColor(hex) {
+    if (this.playerBike?.bodyMat && Number.isFinite(hex)) {
+      this.playerBike.bodyMat.color.setHex(hex);
+      this.playerBike.bodyMat.needsUpdate = true;
+    }
+  }
+
+  addDirtyDishesToSink(count = 1) {
+    this.dirtySinkCount = Math.min(18, (this.dirtySinkCount || 0) + count);
+    this._refreshSinkVisual();
+  }
+
+  washSinkDishes(count = 1) {
+    const washed = Math.min(this.dirtySinkCount || 0, count);
+    this.dirtySinkCount = Math.max(0, (this.dirtySinkCount || 0) - washed);
+    this._refreshSinkVisual();
+    return washed;
+  }
+
+  _refreshSinkVisual() {
+    const plates = this.sinkObj?.plates;
+    if (!plates) return;
+    const show = Math.min(plates.length, this.dirtySinkCount || 0);
+    for (let i = 0; i < plates.length; i++) {
+      plates[i].visible = i < show;
+    }
+  }
+
+  updateABoard(headline, subline = '', borderHex = '#facc15') {
+    if (!this.aBoardMat) return;
+    const key = `${headline}|${subline}|${borderHex}`;
+    if (key === this._lastABoardKey) return;
+    this._lastABoardKey = key;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 320;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MENU & PROMO', canvas.width / 2, 54);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px sans-serif';
+    const words = String(headline || 'WARKOP 3D BUKA').split(' ');
+    let line = '';
+    let y = 118;
+    for (const w of words) {
+      if ((line + ' ' + w).trim().length > 14) {
+        ctx.fillText(line.trim(), canvas.width / 2, y);
+        line = w;
+        y += 32;
+      } else {
+        line += ' ' + w;
+      }
+    }
+    if (line.trim()) ctx.fillText(line.trim(), canvas.width / 2, y);
+    ctx.fillStyle = '#86efac';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(String(subline || 'Kopi & Mie Hangat!').slice(0, 22), canvas.width / 2, 246);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Silakan Masuk!', canvas.width / 2, 286);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    if (this.aBoardMat.map) this.aBoardMat.map.dispose();
+    this.aBoardMat.map = tex;
+    this.aBoardMat.needsUpdate = true;
   }
 
   // Fungsi akurat ketinggian lantai (Lantai 1 = 0.16, Luar = 0.0, Tangga linier, Lantai 2 = y2)
@@ -174,7 +286,7 @@ export class WarkopWorld {
     const halfW = (this.frontWidth || 18.6) / 2;
     const insideMain = Math.abs(x) <= halfW && z >= -10.5 && z <= (this.frontZ ?? 4.6) + 0.15;
     const vip = this.upgradeManager.getLevel('vip_room') > 0;
-    const insideVip = vip && x > halfW && x <= halfW + 4.8 && z >= -6.0 && z <= 1.6;
+    const insideVip = vip && x < -halfW && x >= -halfW - 5.2 && z >= -3.0 && z <= 2.8;
     if (insideMain || insideVip) return 0.16;
     if (this.branchFloors) {
       for (const bf of this.branchFloors) {
@@ -325,6 +437,21 @@ export class WarkopWorld {
         castShadow: false,
       });
     }
+
+    // Slot Parkir Skutik Pemain (bebas halangan, tidak tersangkut tembok/kanopi)
+    this._addBox(this.envGroup, 3.6, 0.025, 2.0, 0x334155, -12.0, 0.145, 8.25, { castShadow: false });
+    this._addBox(this.envGroup, 3.6, 0.03, 0.09, 0xfacc15, -12.0, 0.15, 7.28, { castShadow: false });
+    this._addBox(this.envGroup, 3.6, 0.03, 0.09, 0xfacc15, -12.0, 0.15, 9.22, { castShadow: false });
+    this._addBox(this.envGroup, 0.09, 0.03, 2.0, 0xfacc15, -13.78, 0.15, 8.25, { castShadow: false });
+    this._addBox(this.envGroup, 0.09, 0.03, 2.0, 0xfacc15, -10.22, 0.15, 8.25, { castShadow: false });
+    const pSignTex = createSignTexture('P MOTOR', '#0369a1', '#ffffff', '#facc15');
+    const pSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.55, 0.08),
+      new THREE.MeshStandardMaterial({ map: pSignTex, roughness: 0.5 })
+    );
+    pSign.position.set(-14.05, 1.35, 7.35);
+    this.envGroup.add(pSign);
+    this._addCyl(this.envGroup, 0.035, 0.04, 1.25, 0x475569, -14.05, 0.72, 7.35, 6);
 
     // Trotoar seberang jalan (z = 18.0 .. 20.5)
     this._addBox(this.envGroup, 140, 0.16, 2.5, 0x9ca3af, 0, 0.06, 19.25, {
@@ -1296,7 +1423,7 @@ export class WarkopWorld {
 
   _buildSideWarung(width, vip, roofTex) {
     const sideLvl = this.expansionManager?.getSideWarungLevel?.() ?? 0;
-    const sx = width / 2 + (vip > 0 ? 8.8 : 6.6);
+    const sx = width / 2 + 6.6;
     const sz = -2.2;
     const g = new THREE.Group();
     g.position.set(sx, 0, sz);
@@ -1416,7 +1543,8 @@ export class WarkopWorld {
   }
 
   _buildRainSystem() {
-    const count = 240;
+    // 140 partikel hujan ringan agar tetap realistis & mulus di Android WebView
+    const count = 140;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -1427,14 +1555,36 @@ export class WarkopWorld {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
       color: 0xbfe6ff,
-      size: 0.14,
+      size: 0.16,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.65,
     });
     this.rainPoints = new THREE.Points(geo, mat);
     this.rainPositions = pos;
     this.rainGroup.add(this.rainPoints);
     this.rainGroup.visible = false;
+  }
+
+  _buildWindLeavesSystem() {
+    const count = 80;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 42;
+      pos[i * 3 + 1] = Math.random() * 9 + 0.5;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 32 + 4;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xa3e635,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.windLeafPoints = new THREE.Points(geo, mat);
+    this.windLeafPositions = pos;
+    this.windLeafGroup.add(this.windLeafPoints);
+    this.windLeafGroup.visible = false;
   }
 
   _spawnVehicles() {
@@ -1476,13 +1626,16 @@ export class WarkopWorld {
   }
 
   _spawnPlayerBike() {
+    const customColor = this.upgradeManager?.customization?.bikeColor || 0x0ea5e9;
     this.playerBike = createRealisticMotor({
-      bodyColor: 0x0ea5e9,
+      bodyColor: customColor,
       accentColor: 0x0f172a,
       withRider: false,
+      isPlayerBike: true,
     });
-    this.playerBike.group.position.set(-7.2, 0.0, 6.45);
-    this.playerBike.group.rotation.y = Math.PI * 0.12;
+    // Parkir rapi di slot P MOTOR depan-kiri trotoar (bebas collider & kanopi)
+    this.playerBike.group.position.set(-12.0, 0.15, 8.25);
+    this.playerBike.group.rotation.y = 0;
     this.scene.add(this.playerBike.group);
   }
 
@@ -1555,6 +1708,43 @@ export class WarkopWorld {
     if (!this.cateringCar || !this.cateringState.active) return;
     this.cateringState.driverOut = false;
     this.cateringState.phase = 'leaving';
+  }
+
+  _spawnGroupCar() {
+    this.groupCar = createRealisticCar({
+      bodyColor: 0x2563eb,
+      cabinColor: 0x1e293b,
+    });
+    this.groupCar.group.position.set(58, 0, 10.35);
+    this.groupCar.group.rotation.y = Math.PI;
+    this.groupCar.group.visible = false;
+    this.scene.add(this.groupCar.group);
+  }
+
+  dispatchGroupCar() {
+    if (!this.groupCar) return;
+    this.groupCar.group.visible = true;
+    this.groupCar.group.position.set(32, 0, 10.35);
+    this.groupCar.group.rotation.y = Math.PI;
+    this.groupCarState = { active: true, phase: 'arriving', timer: 24, targetX: 0.2, laneZ: 10.35 };
+  }
+
+  releaseGroupCar() {
+    if (!this.groupCar || !this.groupCarState.active) return;
+    this.groupCarState.phase = 'leaving';
+  }
+
+  _spawnCat() {
+    this.cat = createCatMesh(0xf59e0b, 0xfef3c7);
+    const startZ = (this.frontZ ?? 4.6) + 1.75;
+    this.cat.group.position.set(1.6, 0.02, startZ);
+    this.scene.add(this.cat.group);
+    this.stations.kucing_warkop = {
+      id: 'kucing_warkop',
+      label: 'Elus Kucing Warkop',
+      pos: this.cat.group.position,
+      workPos: this.cat.group.position,
+    };
   }
 
   _clearGroup(group) {
@@ -1671,51 +1861,58 @@ export class WarkopWorld {
     menuMesh.position.set(2.4, 2.3, backZ + 0.19);
     this.warkopGroup.add(menuMesh);
 
-    // 2. Dinding kiri penuh dengan jendela berkusen rapi
-    this._buildWindowedSideWall(leftX, backZ, frontZ, wallHeight, wallTex, pillarColor, trimColor, false);
-    this.colliders.push({
-      minX: leftX - 0.28,
-      maxX: leftX + 0.28,
-      minZ: backZ - 0.2,
-      maxZ: frontZ + 0.2,
-      floor: 'all',
-    });
-
-    // 3. Dinding kanan penuh (berubah jadi pintu penghubung jika VIP Room dibangun)
+    // 2. Dinding kiri penuh (berubah jadi pintu penghubung lebar ke RUANG VIP — bebas dari tangga!)
     if (vip === 0) {
-      this._buildWindowedSideWall(rightX, backZ, frontZ, wallHeight, wallTex, pillarColor, trimColor, false);
+      this._buildWindowedSideWall(leftX, backZ, frontZ, wallHeight, wallTex, pillarColor, trimColor, false);
       this.colliders.push({
-        minX: rightX - 0.28,
-        maxX: rightX + 0.28,
+        minX: leftX - 0.28,
+        maxX: leftX + 0.28,
         minZ: backZ - 0.2,
         maxZ: frontZ + 0.2,
         floor: 'all',
       });
     } else {
-      // Dinding kanan terbagi: segmen depan & belakang tertutup, tengah jadi lorong VIP lebar 3.2m
-      const doorMinZ = -4.2;
-      const doorMaxZ = -0.8;
+      // Dinding kiri terbagi: tengah terbuka jadi lorong VIP lebar 3.8m (z = -2.2 .. 1.6)
+      const doorMinZ = -2.2;
+      const doorMaxZ = 1.6;
       const backSegD = doorMinZ - backZ;
       if (backSegD > 0.2) {
-        this._addBox(this.warkopGroup, 0.28, wallHeight, backSegD, 0xffffff, rightX, wallHeight / 2, backZ + backSegD / 2, {
+        this._addBox(this.warkopGroup, 0.28, wallHeight, backSegD, 0xffffff, leftX, wallHeight / 2, backZ + backSegD / 2, {
           map: wallTex,
         });
-        this.colliders.push({ minX: rightX - 0.28, maxX: rightX + 0.28, minZ: backZ, maxZ: doorMinZ, floor: 0 });
+        this.colliders.push({ minX: leftX - 0.28, maxX: leftX + 0.28, minZ: backZ, maxZ: doorMinZ, floor: 0 });
       }
       const frontSegD = frontZ - doorMaxZ;
       if (frontSegD > 0.2) {
-        this._addBox(this.warkopGroup, 0.28, wallHeight, frontSegD, 0xffffff, rightX, wallHeight / 2, doorMaxZ + frontSegD / 2, {
+        this._addBox(this.warkopGroup, 0.28, wallHeight, frontSegD, 0xffffff, leftX, wallHeight / 2, doorMaxZ + frontSegD / 2, {
           map: wallTex,
         });
-        this.colliders.push({ minX: rightX - 0.28, maxX: rightX + 0.28, minZ: doorMaxZ, maxZ: frontZ, floor: 0 });
+        this.colliders.push({ minX: leftX - 0.28, maxX: leftX + 0.28, minZ: doorMaxZ, maxZ: frontZ, floor: 0 });
       }
-      // Balok atas pintu VIP + kusen
-      this._addBox(this.warkopGroup, 0.3, wallHeight - 2.4, doorMaxZ - doorMinZ, 0xffffff, rightX, 2.4 + (wallHeight - 2.4) / 2, (doorMinZ + doorMaxZ) / 2, {
+      // Balok atas pintu VIP + kusen + papan petunjuk VIP
+      this._addBox(this.warkopGroup, 0.3, wallHeight - 2.45, doorMaxZ - doorMinZ, 0xffffff, leftX, 2.45 + (wallHeight - 2.45) / 2, (doorMinZ + doorMaxZ) / 2, {
         map: wallTex,
       });
-      this._addBox(this.warkopGroup, 0.32, 2.4, 0.14, pillarColor, rightX, 1.2, doorMinZ);
-      this._addBox(this.warkopGroup, 0.32, 2.4, 0.14, pillarColor, rightX, 1.2, doorMaxZ);
+      this._addBox(this.warkopGroup, 0.34, 2.45, 0.16, 0xfbbf24, leftX, 1.225, doorMinZ);
+      this._addBox(this.warkopGroup, 0.34, 2.45, 0.16, 0xfbbf24, leftX, 1.225, doorMaxZ);
+      const vipSignTex = createSignTexture('RUANG VIP', '#1e1b4b', '#fde047', '#fbbf24');
+      const vipSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.56, 2.1),
+        new THREE.MeshStandardMaterial({ map: vipSignTex, emissive: 0x78350f, emissiveIntensity: 0.28 })
+      );
+      vipSign.position.set(leftX + 0.16, 2.82, (doorMinZ + doorMaxZ) / 2);
+      this.warkopGroup.add(vipSign);
     }
+
+    // 3. Dinding kanan penuh dengan jendela (tangga Lantai 2 berada aman di sisi kanan)
+    this._buildWindowedSideWall(rightX, backZ, frontZ, wallHeight, wallTex, pillarColor, trimColor, false);
+    this.colliders.push({
+      minX: rightX - 0.28,
+      maxX: rightX + 0.28,
+      minZ: backZ - 0.2,
+      maxZ: frontZ + 0.2,
+      floor: 'all',
+    });
 
     // 4. Fasad depan: Pintu masuk lebar terbuka rapi (-2.6..2.6)
     const doorHalf = 2.6;
@@ -1860,6 +2057,53 @@ export class WarkopWorld {
       workPos: new THREE.Vector3(openSignPos.x, 0, openSignPos.z + 0.85),
     };
 
+    // === PAPAN TULIS PROMO & MENU HARIAN FISIK (A-BOARD) ===
+    const abX = 3.35;
+    const abZ = frontZ + 0.92;
+    this.aBoardGroup = new THREE.Group();
+    this.aBoardGroup.position.set(abX, 0, abZ);
+    this._addBox(this.aBoardGroup, 0.88, 1.18, 0.07, 0x78350f, 0, 0.62, -0.06, { rotX: -0.14 });
+    this._addBox(this.aBoardGroup, 0.88, 1.18, 0.07, 0x78350f, 0, 0.62, 0.14, { rotX: 0.14 });
+    this.aBoardMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
+    const abFront = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.96), this.aBoardMat);
+    abFront.position.set(0, 0.66, 0.19);
+    abFront.rotation.x = 0.14;
+    this.aBoardGroup.add(abFront);
+    this.warkopGroup.add(this.aBoardGroup);
+    this._lastABoardKey = '';
+    this.updateABoard('WARKOP 3D BUKA', 'Kopi & Mie Hangat!', '#facc15');
+    this.colliders.push({ minX: abX - 0.5, maxX: abX + 0.5, minZ: abZ - 0.25, maxZ: abZ + 0.3, floor: 0 });
+
+    // === MESIN CAPIT / ARCADE MINI KOIN (PENDAPATAN PASIF OTOMATIS) ===
+    const arcX = width / 2 - 2.1;
+    const arcZ = frontZ - 0.78;
+    this.arcadeMachine = createArcadeMachine();
+    this.arcadeMachine.group.position.set(arcX, 0.16, arcZ);
+    this.arcadeMachine.group.rotation.y = Math.PI;
+    this.warkopGroup.add(this.arcadeMachine.group);
+    this.colliders.push({ minX: arcX - 0.52, maxX: arcX + 0.52, minZ: arcZ - 0.48, maxZ: arcZ + 0.48, floor: 0 });
+
+    // === DEKORASI FESTIVAL HARI BESAR / MALAM MINGGU OTOMATIS ===
+    const calEv = this.getCalendarEvent();
+    this.festiveBannerGroup = null;
+    if (calEv.festive) {
+      this.festiveBannerGroup = new THREE.Group();
+      const festiveColors = [0xf43f5e, 0xfacc15, 0x38bdf8, 0x4ade80];
+      for (let i = -3; i <= 3; i++) {
+        const lantern = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 7, 7),
+          new THREE.MeshStandardMaterial({
+            color: festiveColors[Math.abs(i) % festiveColors.length],
+            emissive: festiveColors[Math.abs(i) % festiveColors.length],
+            emissiveIntensity: 0.72,
+          })
+        );
+        lantern.position.set(i * 1.4, wallHeight - 0.58, frontZ + 1.38);
+        this.festiveBannerGroup.add(lantern);
+      }
+      this.warkopGroup.add(this.festiveBannerGroup);
+    }
+
     // === WARUNG SAMPING (DAPAT DIBELI & DI-UPGRADE) ===
     this._buildSideWarung(width, vip, roofTex);
 
@@ -1883,16 +2127,16 @@ export class WarkopWorld {
       }
     }
 
-    // === AREA PARKIR ===
+    // === AREA PARKIR (geser rapi menjauh jika VIP Room aktif di sisi kiri) ===
     if (parking > 0) {
-      const px = -width / 2 - 3.6;
-      this._addBox(this.warkopGroup, 5.8, 0.08, 8.0, 0x334155, px, 0.04, 0.2, { castShadow: false });
-      for (let pz = -2.2; pz <= 2.4; pz += 2.2) {
-        this._addBox(this.warkopGroup, 4.4, 0.02, 0.1, 0xf8fafc, px, 0.09, pz, { castShadow: false });
+      const px = -width / 2 - (vip > 0 ? 8.4 : 3.6);
+      this._addBox(this.warkopGroup, 5.4, 0.08, 7.6, 0x334155, px, 0.04, -0.2, { castShadow: false });
+      for (let pz = -2.4; pz <= 2.2; pz += 2.2) {
+        this._addBox(this.warkopGroup, 4.0, 0.02, 0.1, 0xf8fafc, px, 0.09, pz, { castShadow: false });
       }
       const bikeCount = parking >= 2 ? 3 : 2;
       for (let i = 0; i < bikeCount; i++) {
-        const bz = -1.3 + i * 2.0;
+        const bz = -1.5 + i * 2.0;
         this._addBox(this.warkopGroup, 1.25, 0.5, 0.42, i % 2 === 0 ? 0xef4444 : 0x0ea5e9, px, 0.42, bz);
         this._addCyl(this.warkopGroup, 0.22, 0.22, 0.12, 0x0f172a, px - 0.4, 0.22, bz, 8, {
           rotX: Math.PI / 2,
@@ -1910,13 +2154,20 @@ export class WarkopWorld {
       this._addBox(this.warkopGroup, 0.9, 2.0, 0.12, 0x0284c7, -5.2, 1.0, backZ - 0.05);
     }
 
-    // === RUANGAN VIP ===
+    // === RUANGAN VIP (dipindah ke sisi kiri — bebas dari tangga, pintu lebar 3.8m) ===
     if (vip > 0) {
-      const vx = width / 2 + 2.4;
-      this._addBox(this.warkopGroup, 4.8, 0.16, 7.6, 0x1e293b, vx, 0.08, -2.2, { castShadow: false });
-      this._addBox(this.warkopGroup, 4.8, wallHeight, 0.24, 0x334155, vx, wallHeight / 2, -6.0);
-      this._addBox(this.warkopGroup, 4.8, wallHeight, 0.24, 0x334155, vx, wallHeight / 2, 1.6);
-      this._addBox(this.warkopGroup, 0.24, wallHeight, 7.8, 0x334155, vx + 2.35, wallHeight / 2, -2.2);
+      const vipW = 5.2;
+      const vipMinZ = -3.0;
+      const vipMaxZ = 2.8;
+      const vipD = vipMaxZ - vipMinZ;
+      const vipCenterZ = (vipMinZ + vipMaxZ) / 2;
+      const vx = -width / 2 - vipW / 2;
+      this._addBox(this.warkopGroup, vipW, 0.16, vipD, 0x1e293b, vx, 0.08, vipCenterZ, { castShadow: false });
+      this._addBox(this.warkopGroup, vipW, wallHeight, 0.24, 0x334155, vx, wallHeight / 2, vipMinZ);
+      this._addBox(this.warkopGroup, vipW, wallHeight, 0.24, 0x334155, vx, wallHeight / 2, vipMaxZ);
+      this._addBox(this.warkopGroup, 0.24, wallHeight, vipD + 0.24, 0x334155, vx - vipW / 2 + 0.05, wallHeight / 2, vipCenterZ);
+      // Karpet merah elegan menuju VIP
+      this._addBox(this.warkopGroup, 4.6, 0.018, 2.2, 0x991b1b, vx + 0.6, 0.172, -0.3, { castShadow: false });
       // Atap pelana ruangan VIP
       const vipRoofMat = new THREE.MeshStandardMaterial({
         map: roofTex,
@@ -1924,22 +2175,43 @@ export class WarkopWorld {
         transparent: true,
         opacity: 1,
       });
-      const vipSlopeL = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.14, 8.2), vipRoofMat);
-      vipSlopeL.position.set(vx - 1.25, wallHeight + 0.55, -2.2);
+      const vipSlopeL = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.14, vipD + 0.7), vipRoofMat);
+      vipSlopeL.position.set(vx - 1.32, wallHeight + 0.56, vipCenterZ);
       vipSlopeL.rotation.z = 0.42;
       vipSlopeL.castShadow = true;
-      const vipSlopeR = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.14, 8.2), vipRoofMat);
-      vipSlopeR.position.set(vx + 1.25, wallHeight + 0.55, -2.2);
+      const vipSlopeR = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.14, vipD + 0.7), vipRoofMat);
+      vipSlopeR.position.set(vx + 1.32, wallHeight + 0.56, vipCenterZ);
       vipSlopeR.rotation.z = -0.42;
       vipSlopeR.castShadow = true;
       this.warkopGroup.add(vipSlopeL, vipSlopeR);
       this.roofFadeMeshes.push(vipRoofMat);
-      this._addBox(this.warkopGroup, 0.22, 0.22, 8.3, ridgeColor, vx, wallHeight + 1.12, -2.2);
+      this._addBox(this.warkopGroup, 0.22, 0.22, vipD + 0.8, ridgeColor, vx, wallHeight + 1.15, vipCenterZ);
 
-      this._addBox(this.warkopGroup, 1.5, 0.42, 0.35, 0xf8fafc, vx, wallHeight - 0.55, -5.75);
-      this.colliders.push({ minX: vx + 2.1, maxX: vx + 2.6, minZ: -6.1, maxZ: 1.7 });
-      this.colliders.push({ minX: vx - 2.4, maxX: vx + 2.4, minZ: -6.2, maxZ: -5.8 });
-      this.colliders.push({ minX: vx - 2.4, maxX: vx + 2.4, minZ: 1.4, maxZ: 1.8 });
+      // AC, lampu hangat, sofa kulit mewah, TV mini, & hiasan dinding VIP
+      this._addBox(this.warkopGroup, 1.4, 0.4, 0.32, 0xf8fafc, vx, wallHeight - 0.52, vipMinZ + 0.26);
+      this._addBox(this.warkopGroup, 0.4, 0.18, 0.4, 0xfbbf24, vx, wallHeight - 0.42, vipCenterZ, { emissive: 0xf59e0b, emissiveIntensity: 0.85 });
+      const vipSofa = createPlushSofa(0x7c2d12, 0xfbbf24);
+      vipSofa.scale.setScalar(0.82);
+      vipSofa.position.set(vx - 2.15, 0.16, vipCenterZ);
+      vipSofa.rotation.y = Math.PI / 2;
+      this.warkopGroup.add(vipSofa);
+      this.colliders.push({ minX: vx - 2.55, maxX: vx - 1.75, minZ: vipCenterZ - 0.85, maxZ: vipCenterZ + 0.85, floor: 0 });
+      // Lampu lantai hangat VIP (pojok utara-barat, bebas sofa)
+      this._addCyl(this.warkopGroup, 0.04, 0.18, 1.55, 0xd97706, vx - 2.15, 0.94, vipMinZ + 0.5, 8);
+      this._addCyl(this.warkopGroup, 0.24, 0.3, 0.32, 0xfef3c7, vx - 2.15, 1.82, vipMinZ + 0.5, 8, { emissive: 0xf59e0b, emissiveIntensity: 0.72 });
+      // TV Mini VIP di dinding selatan VIP
+      const vipTv = createNobarTV(false);
+      vipTv.group.scale.setScalar(0.55);
+      vipTv.group.position.set(vx, 1.85, vipMaxZ - 0.22);
+      vipTv.group.rotation.y = Math.PI;
+      this.warkopGroup.add(vipTv.group);
+      this.tvScreens.push(vipTv.screenMat);
+      // Lukisan emas dinding VIP
+      this._addBox(this.warkopGroup, 1.45, 0.92, 0.06, 0xfbbf24, vx + 0.1, 1.95, vipMinZ + 0.16);
+      this._addBox(this.warkopGroup, 1.28, 0.74, 0.07, 0x0f766e, vx + 0.1, 1.95, vipMinZ + 0.18);
+      this.colliders.push({ minX: vx - vipW / 2 - 0.2, maxX: vx - vipW / 2 + 0.25, minZ: vipMinZ - 0.15, maxZ: vipMaxZ + 0.15, floor: 0 });
+      this.colliders.push({ minX: vx - vipW / 2, maxX: vx + vipW / 2, minZ: vipMinZ - 0.2, maxZ: vipMinZ + 0.2, floor: 0 });
+      this.colliders.push({ minX: vx - vipW / 2, maxX: vx + vipW / 2, minZ: vipMaxZ - 0.2, maxZ: vipMaxZ + 0.2, floor: 0 });
     }
 
     // === LANTAI 2 & TANGGA NAIK (HANYA DIBANGUN JIKA SUDAH UPGRADE second_floor) ===
@@ -2048,8 +2320,14 @@ export class WarkopWorld {
         f2Sign.position.set(0, y2 + h2 + 0.4, frontZ + 0.22);
         this.warkopGroup.add(f2Sign);
       }
-      // Dekorasi tanaman & TV Nobar Lantai 2
+      // Dekorasi mewah Lantai 2: Sofa lounge, meja kopi mini, tanaman & TV Nobar
       this._buildPotPlant(-width / 2 + 1.0, frontZ - 0.9, y2);
+      const f2Sofa = createPlushSofa(tier >= 3 ? 0x0f766e : 0x7c2d12, 0xfbbf24);
+      f2Sofa.position.set(-width / 2 + 3.2, y2, frontZ - 1.0);
+      f2Sofa.rotation.y = Math.PI;
+      this.warkopGroup.add(f2Sofa);
+      this._addBox(this.warkopGroup, 1.25, 0.42, 0.65, 0x334155, -width / 2 + 3.2, y2 + 0.21, frontZ - 2.0);
+      this._addBox(this.warkopGroup, 1.35, 0.05, 0.72, 0xfbbf24, -width / 2 + 3.2, y2 + 0.43, frontZ - 2.0);
       if (cust.tvNobar === 'installed') {
         const tv2 = createNobarTV(true);
         tv2.group.position.set(-2.5, y2 + 1.9, backZ + 0.24);
@@ -2090,6 +2368,34 @@ export class WarkopWorld {
 
     // === BANGUN MEJA & KURSI DINAMIS ===
     this._buildTables(width, vip, floor2, y2);
+
+    // Pastikan skutik pemain tidak tersangkut di dalam dinding saat renovasi/ekspansi
+    if (this.playerBike?.group) {
+      const bp = this.playerBike.group.position;
+      const hitWall = this.colliders.some(
+        (c) =>
+          (c.floor ?? 0) !== 1 &&
+          bp.x + 0.55 > c.minX &&
+          bp.x - 0.55 < c.maxX &&
+          bp.z + 0.55 > c.minZ &&
+          bp.z - 0.55 < c.maxZ
+      );
+      const insideExpandedMain = bp.x > -width / 2 - 0.4 && bp.x < width / 2 + 0.4 && bp.z > backZ && bp.z < frontZ + 0.6;
+      if (hitWall || insideExpandedMain) {
+        bp.set(-12.0, 0.15, 8.25);
+        this.playerBike.group.rotation.set(0, 0, 0);
+      }
+    }
+
+    // Pastikan stasiun kucing tetap terdaftar setelah renovasi/build ulang warkop
+    if (this.cat) {
+      this.stations.kucing_warkop = {
+        id: 'kucing_warkop',
+        label: 'Elus Kucing Warkop',
+        pos: this.cat.group.position,
+        workPos: this.cat.group.position,
+      };
+    }
   }
 
   _buildPitchedRoof(width, depth, baseY, centerZ, roofTex, ridgeColor, trimColor, registerFade = true) {
@@ -2393,6 +2699,21 @@ export class WarkopWorld {
       workPos: new THREE.Vector3(rakPos.x + 1.2, 0, rakPos.z),
     };
 
+    // 4b. BAK WASTAFEL CUCI PIRING DI SISI KANAN DAPUR (bebas kompor & etalase: x = 6.2, z = -8.9)
+    const sinkX = 6.2;
+    const sinkZ = -8.9;
+    this.sinkObj = createDishSinkStation();
+    this.sinkObj.group.position.set(sinkX, 0.16, sinkZ);
+    this.warkopGroup.add(this.sinkObj.group);
+    this._refreshSinkVisual();
+    this.colliders.push({ minX: sinkX - 0.9, maxX: sinkX + 0.9, minZ: sinkZ - 0.45, maxZ: sinkZ + 0.45, floor: 0 });
+    this.stations.wastafel_cuci = {
+      id: 'wastafel_cuci',
+      label: 'Wastafel Cuci Piring',
+      pos: new THREE.Vector3(sinkX, 0.16, sinkZ),
+      workPos: new THREE.Vector3(sinkX, 0.16, sinkZ + 1.25),
+    };
+
     // === KONTER DEPAN TERPADU TEPAT DI DEPAN SEKAT DAPUR (z = -3.9, MENGHADAP RUANG MAKAN +Z) ===
     // 5. MEJA SAJI / PICKUP (x = -3.75, z = -3.9)
     const sajiPos = new THREE.Vector3(-3.75, 0, -3.9);
@@ -2606,7 +2927,7 @@ export class WarkopWorld {
     const tier = this.upgradeManager.getLevel('building_tier');
 
     const groundSlots = [
-      [-6.5, -1.2],
+      [3.0, 3.15],
       [-3.1, -1.2],
       [-6.5, 2.0],
       [-3.1, 2.0],
@@ -2617,7 +2938,7 @@ export class WarkopWorld {
       [0.4, 3.35],
     ];
 
-    const vipSlots = vipLevel > 0 ? [[width / 2 + 2.4, -3.8], [width / 2 + 2.4, -0.5]] : [];
+    const vipSlots = vipLevel > 0 ? [[-width / 2 - 2.25, -1.4], [-width / 2 - 2.25, 1.4]] : [];
     const upperSlots =
       floor2Level > 0
         ? [
@@ -2730,17 +3051,19 @@ export class WarkopWorld {
       }
     }
 
-    // Update cuaca dinamis 3-arah (cerah -> panas -> hujan)
+    // Update cuaca dinamis 4-arah (cerah -> panas -> hujan -> berangin)
     let weatherChanged = false;
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0) {
       const r = Math.random();
       const prev = this.weather;
-      if (this.weather === 'hujan') this.weather = r < 0.65 ? 'cerah' : 'panas';
-      else if (this.weather === 'panas') this.weather = r < 0.5 ? 'cerah' : 'hujan';
-      else this.weather = r < 0.48 ? 'hujan' : 'panas';
-      this.weatherTimer = this.weather === 'hujan' ? 40 + Math.random() * 18 : 55 + Math.random() * 25;
+      if (this.weather === 'hujan') this.weather = r < 0.45 ? 'cerah' : r < 0.78 ? 'berangin' : 'panas';
+      else if (this.weather === 'berangin') this.weather = r < 0.45 ? 'hujan' : r < 0.8 ? 'cerah' : 'panas';
+      else if (this.weather === 'panas') this.weather = r < 0.45 ? 'berangin' : r < 0.8 ? 'cerah' : 'hujan';
+      else this.weather = r < 0.36 ? 'hujan' : r < 0.68 ? 'berangin' : 'panas';
+      this.weatherTimer = this.weather === 'hujan' ? 40 + Math.random() * 18 : 48 + Math.random() * 24;
       this.rainGroup.visible = this.weather === 'hujan';
+      this.windLeafGroup.visible = this.weather === 'berangin';
       weatherChanged = prev !== this.weather;
     }
 
@@ -2755,6 +3078,28 @@ export class WarkopWorld {
         }
       }
       this.rainPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // Animasi daun berterbangan saat cuaca berangin + goyangan lembut A-board/lampion
+    if (this.weather === 'berangin' && this.windLeafPositions) {
+      for (let i = 0; i < this.windLeafPositions.length; i += 3) {
+        this.windLeafPositions[i] += dt * 5.2;
+        this.windLeafPositions[i + 1] -= dt * (0.9 + Math.sin(i + this.timeOfDay * 10) * 0.35);
+        this.windLeafPositions[i + 2] += dt * 1.4;
+        if (this.windLeafPositions[i] > 22 || this.windLeafPositions[i + 1] < 0.2) {
+          this.windLeafPositions[i] = -22;
+          this.windLeafPositions[i + 1] = 2 + Math.random() * 7;
+          this.windLeafPositions[i + 2] = (Math.random() - 0.5) * 28 + 4;
+        }
+      }
+      this.windLeafPoints.geometry.attributes.position.needsUpdate = true;
+    }
+    const windTime = (this._windAccum = (this._windAccum || 0) + dt * (this.weather === 'berangin' ? 4.8 : 1.2));
+    if (this.aBoardGroup) {
+      this.aBoardGroup.rotation.z = this.weather === 'berangin' ? Math.sin(windTime) * 0.045 : 0;
+    }
+    if (this.festiveBannerGroup) {
+      this.festiveBannerGroup.position.y = Math.sin(windTime * 0.9) * (this.weather === 'berangin' ? 0.06 : 0.02);
     }
 
     // Transparansi atap & lantai 2 otomatis di mode 3P
@@ -2884,9 +3229,80 @@ export class WarkopWorld {
       }
     }
 
+    // Animasi mobil Rombongan keluarga datang parkir di depan warkop
+    if (this.groupCar && this.groupCarState.active) {
+      const gs = this.groupCarState;
+      const gg = this.groupCar.group;
+      if (gs.phase === 'arriving') {
+        const step = 8.6 * dt;
+        gg.position.x -= step;
+        for (const w of this.groupCar.wheels) w.rotation.z -= step / 0.32;
+        if (gg.position.x <= gs.targetX) {
+          gg.position.x = gs.targetX;
+          gs.phase = 'parked';
+        }
+      } else if (gs.phase === 'parked') {
+        gs.timer -= dt;
+        if (gs.timer <= 0) this.releaseGroupCar();
+      } else if (gs.phase === 'leaving') {
+        const step = 10.6 * dt;
+        gg.position.x -= step;
+        for (const w of this.groupCar.wheels) w.rotation.z -= step / 0.32;
+        if (gg.position.x < -54) {
+          gg.visible = false;
+          gs.active = false;
+        }
+      }
+    }
+
+    // Animasi Kucing Kampung Warkop berkeliaran santai di teras depan
+    if (this.cat) {
+      const cs = this.catState;
+      cs.animTime += dt;
+      this.cat.tailGroup.rotation.z = Math.sin(cs.animTime * 4.2) * 0.45;
+      this.cat.headGroup.rotation.y = Math.sin(cs.animTime * 1.4) * 0.25;
+      if (cs.phase === 'walk') {
+        const p = this.cat.group.position;
+        const dx = cs.targetX - p.x;
+        const dz = cs.targetZ - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.2) {
+          cs.phase = 'rest';
+          cs.timer = 4 + Math.random() * 5;
+        } else {
+          const sp = 0.85 * dt;
+          p.x += (dx / dist) * sp;
+          p.z += (dz / dist) * sp;
+          p.y = 0.02;
+          this.cat.group.rotation.y = Math.atan2(dx, dz);
+          const sw = Math.sin(cs.animTime * 8) * 0.35;
+          this.cat.paws.forEach((pw, idx) => { pw.rotation.x = idx % 2 === 0 ? sw : -sw; });
+        }
+      } else {
+        cs.timer -= dt;
+        this.cat.paws.forEach((pw) => { pw.rotation.x = 0; });
+        if (cs.timer <= 0) {
+          cs.phase = 'walk';
+          cs.targetX = -1.5 + Math.random() * 7.2;
+          cs.targetZ = (this.frontZ ?? 4.6) + 1.55 + Math.random() * 0.65;
+        }
+      }
+      if (this.stations.kucing_warkop) {
+        this.stations.kucing_warkop.pos = this.cat.group.position;
+      }
+    }
+
+    // Pulsa halus lampu mesin capit
+    if (this.arcadeMachine?.marqueeMat) {
+      this.arcadeMachine.marqueeMat.emissiveIntensity = 0.65 + Math.sin(windTime * 2.2) * 0.22;
+    }
+
     this._updateBranchAgents(dt, cameraPos);
 
-    if (cameraPos) {
+    // Optimasi: cek jarak LOD setiap 0.25 detik, bukan tiap frame
+    this._lodAccum += dt;
+    if (cameraPos && this._lodAccum >= 0.25) {
+      this._lodAccum = 0;
       const lodMult = this.quality === 'low' ? 0.72 : this.quality === 'medium' ? 1.0 : 1.35;
       for (const obj of this.lodObjects) {
         const dist = obj.group.position.distanceTo(cameraPos);
@@ -2933,6 +3349,10 @@ export class WarkopWorld {
       skyHex = isNight ? 0x0b1220 : 0x56687a;
       sunIntensity *= 0.55;
       hemiIntensity *= 0.78;
+    } else if (this.weather === 'berangin' && !isNight) {
+      skyHex = 0x94a3b8;
+      sunIntensity *= 0.88;
+      hemiIntensity *= 0.92;
     } else if (this.weather === 'panas' && !isNight) {
       skyHex = 0xfde68a;
       sunIntensity = Math.min(1.9, sunIntensity * 1.28);

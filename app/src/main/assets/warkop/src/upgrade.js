@@ -197,6 +197,24 @@ export const CUSTOMIZATION_OPTIONS = {
   ],
 };
 
+export const BIKE_COLOR_OPTIONS = [
+  { id: 'biru', name: 'Biru Laut', hex: 0x0ea5e9, css: '#0ea5e9' },
+  { id: 'merah', name: 'Merah Racing', hex: 0xdc2626, css: '#dc2626' },
+  { id: 'hijau', name: 'Hijau Mint', hex: 0x10b981, css: '#10b981' },
+  { id: 'kuning', name: 'Kuning Cerah', hex: 0xf59e0b, css: '#f59e0b' },
+  { id: 'ungu', name: 'Ungu Retro', hex: 0x8b5cf6, css: '#8b5cf6' },
+  { id: 'hitam', name: 'Hitam Matte', hex: 0x1e293b, css: '#1e293b' },
+];
+
+export const UNIFORM_COLOR_OPTIONS = [
+  { id: 'asli', name: 'Asli Jabatan', hex: 0, css: 'linear-gradient(135deg,#2563eb,#059669)' },
+  { id: 'navy', name: 'Navy Elegan', hex: 0x1e3a8a, css: '#1e3a8a' },
+  { id: 'merah', name: 'Merah Kopi', hex: 0x991b1b, css: '#991b1b' },
+  { id: 'hijau', name: 'Hijau Kafe', hex: 0x065f46, css: '#065f46' },
+  { id: 'coklat', name: 'Coklat Barista', hex: 0x78350f, css: '#78350f' },
+  { id: 'hitam', name: 'Hitam Modern', hex: 0x18181b, css: '#18181b' },
+];
+
 export class UpgradeManager {
   constructor(savedLevels = null, savedCustom = null) {
     this.levels = {
@@ -225,6 +243,8 @@ export class UpgradeManager {
       bannerStyle: 'polos',
       tvNobar: 'none',
       radioCafe: 'none',
+      bikeColor: 0x0ea5e9,
+      uniformColor: 0, // 0 = warna asli tiap jabatan
       owned: {
         wallPaint: ['klasik'],
         lightStyle: ['standar'],
